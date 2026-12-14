@@ -14,6 +14,8 @@ export function shuffle(cards = deck, rand = randomInt) {
 export function check(ok, msg) {
   if (!ok) throw Object.assign(new Error(msg), { expected: true })
 }
+export const RESULT_MS = 15000
+export const STREET_MS = 3000
 const total = (arr) => arr.reduce((a, b) => a + b, 0)
 const rank = (card) => ({ A: 14, K: 13, Q: 12, J: 11 })[card[0]] || Number(card.slice(0, -1))
 const pack = (a) => a.reduce((v, r) => 15 * v + r, 0)
@@ -78,6 +80,47 @@ export function evaluate(cards, board) {
     low = Math.max(low, r.low)
   }
   return { ...best, low }
+}
+// Use the same scoring and Omaha card selection as settlement. Never provide
+// another player's assessment before their cards are public.
+export function handName(hole, board, game) {
+  if (!hole.every(Boolean) || board.length < 3) return ''
+  const { high, low, name } = evaluate(hole, board)
+  const rank = Math.floor(high / 15 ** 4) % 15
+  const other = Math.floor(high / 15 ** 3) % 15
+  const labels = ['', '', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K', 'A']
+  const a = labels[rank]
+  const plural = (n) =>
+    [
+      '',
+      '',
+      'twos',
+      'threes',
+      'fours',
+      'fives',
+      'sixes',
+      'sevens',
+      'eights',
+      'nines',
+      'tens',
+      'jacks',
+      'queens',
+      'kings',
+      'aces',
+    ][n]
+  const title =
+    {
+      Pair: 'Pair of ' + plural(rank),
+      'Two pair': 'Two pair · ' + plural(rank) + ' & ' + plural(other),
+      'Three of a kind': 'Three of a kind · ' + plural(rank),
+      'Four of a kind': 'Four of a kind · ' + plural(rank),
+      'High card': 'High card · ' + a,
+      'Straight flush': rank === 14 ? 'Royal flush' : 'Straight flush',
+      'Full house': 'Full house · ' + plural(rank) + ' over ' + plural(other),
+      Straight: 'Straight · ' + a + ' high',
+      Flush: 'Flush · ' + a + ' high',
+    }[name] || name
+  return title + (game === 'hilo' && low ? ' · ' + Math.floor((15 ** 5 - low) / 15 ** 4) + ' low' : '')
 }
 export function pot(h) {
   return total(h.players.map((p) => p.paid))
@@ -303,11 +346,29 @@ function advance(r, index, now) {
           return
         }
       }
+      if (r.cfg.paced) return beginRunout(h, now)
     }
     street(r)
     index = h.dealer
   }
   finish(r, now)
+}
+// Betting is closed. Only the server timer can draw the next street.
+function beginRunout(h, now) {
+  h.actor = -1
+  h.deadline = 0
+  h.runoutAt = now + STREET_MS
+  h.turn++
+  note(h, 'All in · cards up')
+}
+export function revealStreet(r, now = Date.now()) {
+  const h = r.hand
+  check(h?.runoutAt && !h.done && now >= h.runoutAt, 'Runout is not due.')
+  street(r)
+  if (h.stage === 3) {
+    delete h.runoutAt
+    finish(r, now)
+  } else h.runoutAt = now + STREET_MS
 }
 export function vote(r, id, yes, now = Date.now()) {
   const h = r.hand
@@ -322,12 +383,13 @@ export function vote(r, id, yes, now = Date.now()) {
       h.second = h.board.slice()
     }
     note(h, h.twice ? 'Two runouts agreed' : 'Single runout')
+    if (r.cfg.paced) return beginRunout(h, now)
     while (h.stage < 3) street(r)
     finish(r, now)
   }
 }
 export function limits(h) {
-  if (!h || h.done || h.vote) return null
+  if (!h || h.done || h.vote || h.runoutAt) return null
   const p = h.players[h.actor],
     owed = h.bet - p.put
   const min = h.bet < h.bb ? h.bb : h.bet + h.step
@@ -354,6 +416,7 @@ export function act(r, id, a, now = Date.now()) {
     h &&
       !h.done &&
       !h.vote &&
+      !h.runoutAt &&
       h.players[h.actor].id === id &&
       a.number === h.number &&
       a.turn === h.turn,
@@ -434,7 +497,11 @@ function finish(r, now) {
         low = best('low')
       const lowShare = h.game === 'hilo' && m.get(low[0]).low ? Math.floor(part / 2) : 0
       const prefix = side + (scores.length > 1 ? ' ' + (idx + 1) : '') + ' · '
-      pay(high, part - lowShare, prefix + m.get(high[0]).name)
+      pay(
+        high,
+        part - lowShare,
+        prefix + handName(high[0].cards, boards[idx], h.game === 'hilo' ? 'plo' : h.game),
+      )
       pay(low, lowShare, prefix + 'Low')
     })
   }
@@ -470,8 +537,7 @@ function finish(r, now) {
       p.disclosure = 'required'
     else p.disclosure = 'hidden'
   }
-  if (players.some((p) => p.disclosure === 'hidden' && !r.seats.find((s) => s.id === p.id)?.bot))
-    h.showUntil = now + 5000
+  h.showUntil = now + RESULT_MS
   h.deadline = 0
   h.end = now
   h.street = h.showdown ? 'Showdown' : 'Result'
@@ -482,7 +548,7 @@ function finish(r, now) {
   }
   if (r.cfg.tourney && r.seats.filter((p) => p.stack > 0).length <= 1)
     r.champion = r.seats.find((p) => p.stack > 0).name
-  if (r.cfg.auto && !r.champion && !r.paused) r.nextAt = now + 6500
+  if (r.cfg.auto && !r.champion && !r.paused) r.nextAt = h.showUntil
 }
 export function botAction(h) {
   const l = limits(h),
@@ -501,17 +567,25 @@ export function disclose(h, id, number, show) {
   note(h, p.name + (show ? ' showed their hand' : ' mucked'))
 }
 
+function currentHand(h, id) {
+  if (h.done || h.runoutAt || h.board.length < 3) return
+  const p = h.players.find((p) => p.id === id && !p.fold)
+  if (!p) return
+  return [h.board, ...(h.second.length ? [h.second] : [])].map((b) => handName(p.cards, b, h.game))
+}
 export function view(h, id) {
   if (!h) return null
   const { deck, botAt, players, ...pub } = h
   return {
     ...pub,
     pot: pot(h),
+    made: currentHand(h, id),
     limits: limits(h),
     players: players.map(({ cards, ...p }) => ({
       ...p,
       cards:
         p.id === id ||
+        (h.runoutAt && !p.fold) ||
         (h.done &&
           !p.fold &&
           (p.disclosure === 'required' || p.disclosure === 'shown' || (!p.disclosure && h.showdown)))

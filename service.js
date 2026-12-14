@@ -3,6 +3,7 @@ import { Buffer } from 'node:buffer'
 import {
   dealHash,
   verifyDeal,
+  revealStreet,
   check,
   disclose,
   act,
@@ -86,6 +87,15 @@ export function buildService(db, pass, signal, secure = false, moderatorId = '')
     for (const r of Object.values(data.rooms)) {
       if (r.tables) r.seats = r.tables.flatMap((t) => t.seats)
       if (r.cfg.tourney) r.hostSince ||= Date.now()
+      if (!r.closed) {
+        r.watchKey ||= 'W' + randomBytes(12).toString('hex').toUpperCase()
+        r.cfg.paced = true
+        for (const t of activeTables(r)) t.cfg.paced = true
+        // Pre-upgrade observers are no longer room members. Eliminated players retain access.
+        r.access = r.access.filter(
+          (id) => r.host === id || r.order?.includes(id) || r.seats.some((p) => p.id === id),
+        )
+      }
       if (!r.closed && !r.integrityVersion) {
         // Adopt in-flight hands from before the integrity upgrade once.
         for (const t of activeTables(r)) if (t.hand) t.dealHash = dealHash(t.hand)
@@ -226,7 +236,6 @@ export function buildService(db, pass, signal, secure = false, moderatorId = '')
       'rabbit',
       'bounty',
       'twice',
-      'observe',
     ])
       c[k] = !!a[k]
     check(!c.twice || (!c.tourney && !c.double), 'Run it twice requires a single-board ring game.')
@@ -247,6 +256,7 @@ export function buildService(db, pass, signal, secure = false, moderatorId = '')
       c.min >= c.bb && c.min <= c.stack && c.max >= c.stack,
       'The stack must be within the buy-in range and the minimum at least one big blind.',
     )
+    c.paced = true
     return c
   }
   const live = running
@@ -327,12 +337,141 @@ export function buildService(db, pass, signal, secure = false, moderatorId = '')
     }
   }
   function waitingForShow(t) {
-    return (
-      t.hand?.showUntil > Date.now() &&
-      t.hand.players.some(
-        (p) => p.disclosure === 'hidden' && t.seats.some((s) => s.id === p.id && !s.bot),
-      )
+    return t.hand?.done && t.hand.showUntil > Date.now()
+  }
+  function clockView(r) {
+    if (!r.cfg.tourney || !r.started || r.champion) return {}
+    return { levelStart: r.started, frozenAt: r.paused ? r.pauseAt : 0 }
+  }
+  // Lobby broadcasts are read-only. Never reuse the invitation, member projection,
+  // messages, private profile data, seat IDs or raw action history in this feed.
+  const broadcastRoom = (key) =>
+    typeof key === 'string' && /^W[0-9A-F]{24}$/.test(key)
+      ? Object.values(state.rooms).find((r) => r.watchKey === key)
+      : undefined
+  function canWatch(r, id) {
+    if (
+      !r ||
+      r.closed ||
+      !r.started ||
+      r.kicked.includes(id) ||
+      !state.users[id] ||
+      state.users[id].blocked.includes(r.host) ||
+      state.users[r.host]?.blocked.includes(id)
     )
+      return false
+    return (
+      activeTables(r).some((t) => t.hand && (!t.hand.done || t.hand.end + 120000 > Date.now())) ||
+      !!r.nextAt
+    )
+  }
+  function listing(r) {
+    const { game, tourney, size, level, sb, bb } = r.cfg
+    return {
+      key: r.watchKey,
+      name: r.cfg.public ? r.cfg.name : 'Private game · ' + r.watchKey.slice(-5),
+      public: r.cfg.public,
+      game,
+      tourney,
+      size,
+      level,
+      sb,
+      bb,
+      tables: activeTables(r).length,
+      seats: r.seats.filter((p) => !r.tables || p.stack).length,
+    }
+  }
+  function broadcast(r, id, num) {
+    check(canWatch(r, id), 'Broadcast unavailable.')
+    const t = activeTables(r).find((t) => (t.index || 1) === num) || activeTables(r)[0]
+    const { key, tables, seats: count, ...cfg } = listing(r)
+    const h = view(t.hand, null)
+    const ids = new Map([...t.seats, ...h.players].map((p, i) => [p.id, 'chair' + i]))
+    const seat = (p) => ({
+      id: ids.get(p.id),
+      name: p.name,
+      pos: p.pos,
+      stack: p.stack,
+      bot: p.bot,
+      away: p.away,
+    })
+    const {
+      number,
+      street,
+      stage,
+      board,
+      second,
+      shared,
+      game,
+      dealer,
+      small,
+      big,
+      sb,
+      bb,
+      level,
+      pot,
+      actor,
+      done,
+      deadline,
+      runoutAt,
+      showdown,
+      turn,
+      end,
+    } = h
+    return {
+      code: key,
+      watching: true,
+      hasAccess: true,
+      cfg,
+      seats: t.seats.map(seat),
+      pending: [],
+      ...clockView(r),
+      nextAt: r.nextAt,
+      paused: r.paused,
+      champion: r.champion,
+      event: cfg.tourney ? { round: r.round, tables, table: t.index, remaining: count } : undefined,
+      hand: {
+        number,
+        street,
+        stage,
+        board,
+        second,
+        shared,
+        game,
+        dealer,
+        small,
+        big,
+        sb,
+        bb,
+        level,
+        pot,
+        actor,
+        done,
+        deadline,
+        runoutAt,
+        showdown,
+        turn,
+        end,
+        vote: h.vote ? [] : undefined,
+        players: h.players.map((p) => ({
+          ...seat(p),
+          fold: p.fold,
+          put: p.put,
+          paid: p.paid,
+          cards: p.cards,
+          disclosure: p.disclosure,
+          last: p.last,
+          initial: p.initial,
+        })),
+        results: h.results.map(({ id, name, amount, label, refund }) => ({
+          id: ids.get(id),
+          name,
+          amount,
+          label,
+          refund,
+        })),
+      },
+    }
   }
   function roomView(r, u) {
     const id = u.id
@@ -340,6 +479,8 @@ export function buildService(db, pass, signal, secure = false, moderatorId = '')
       t = tableFor(r, id)
     const base = {
       ...summary(r, id),
+      ...clockView(r),
+      broadcast: canWatch(r, id) ? r.watchKey : undefined,
       count: r.count,
       returnStack: r.seats.some((p) => p.id === id) ? undefined : returnStack(r, id),
       paused: r.paused,
@@ -407,6 +548,10 @@ export function buildService(db, pass, signal, secure = false, moderatorId = '')
         blocked: u.blocked.map(player),
       },
       rooms,
+      broadcasts: Object.values(state.rooms)
+        .filter((r) => canWatch(r, id) && !r.champion)
+        .map(listing)
+        .reverse(),
       clubs: Object.values(state.clubs)
         .filter((c) => c.people.includes(id))
         .map((c) => ({ ...c, people: c.people.map(player) })),
@@ -603,6 +748,7 @@ export function buildService(db, pass, signal, secure = false, moderatorId = '')
     const id = u.id
     check(!u.suspended, 'Account suspended.')
     online.set(id, Date.now())
+    if (op === 'watch') return broadcast(broadcastRoom(a.key), id, a.table)
     if (op === 'logout') {
       for (const group of calls.values()) if (group.get(id)?.sid === sid) group.delete(id)
       res.setHeader(
@@ -827,6 +973,7 @@ export function buildService(db, pass, signal, secure = false, moderatorId = '')
         kicked: [],
         ledger: {},
         integrityVersion: 1,
+        watchKey: 'W' + uid(12),
         closed: false,
       })
       if (a.password) r.lock = pass(text(a.password, 50, 4), code).toString('hex')
@@ -864,15 +1011,7 @@ export function buildService(db, pass, signal, secure = false, moderatorId = '')
         !u.blocked.includes(r.host) && !state.users[r.host].blocked.includes(id),
         'This room is unavailable.',
       )
-    if (op === 'observe') {
-      check(c.observe, 'Spectators are disabled.')
-      check(
-        !r.lock || member(r, id) || pass(text(a.password, 50), r.code).toString('hex') === r.lock,
-        'Incorrect room password.',
-      )
-      if (!r.access.includes(id)) r.access.push(id)
-      return roomView(r, u)
-    }
+    if (op === 'observe') return broadcast(r, id, a.table)
     if (op === 'join') {
       check(!me && !r.pending.some((p) => p.id === id), 'You already have a seat or request.')
       check(!c.tourney || !r.started, 'Tournament is underway.')
@@ -1073,6 +1212,7 @@ export function buildService(db, pass, signal, secure = false, moderatorId = '')
   function due(t) {
     const h = t.hand
     if (!h || h.done) return Infinity
+    if (h.runoutAt) return h.runoutAt
     if (h.vote) return h.deadline
     const s = t.seats.find((x) => x.id === h.players[h.actor].id)
     return Math.min(h.deadline || Infinity, s.bot || s.away || s.exit ? h.botAt : Infinity)
@@ -1114,7 +1254,8 @@ export function buildService(db, pass, signal, secure = false, moderatorId = '')
         verifyDeal(t)
         commit(() => {
           const h = t.hand
-          if (h.vote) vote(t, h.vote[0], false)
+          if (h.runoutAt) revealStreet(t, now)
+          else if (h.vote) vote(t, h.vote[0], false)
           else {
             const p = h.players[h.actor],
               s = t.seats.find((x) => x.id === p.id)
@@ -1163,6 +1304,8 @@ export function buildService(db, pass, signal, secure = false, moderatorId = '')
   }
   const readonly = [
     'home',
+    'watch',
+    'observe',
     'leaderboard',
     'finishes',
     'room',
@@ -1206,15 +1349,13 @@ export function buildService(db, pass, signal, secure = false, moderatorId = '')
       }
       return result
     }
-    return commit(
-      fn,
-      ['act', 'vote', 'chat', 'deal', 'pause', 'disclose'].includes(a.op) ? a.code : null,
-    )
+    return commit(fn, ['act', 'vote', 'chat', 'pause', 'disclose'].includes(a.op) ? a.code : null)
   }
   function canSubscribe(sid, code) {
     const row = get('SELECT id FROM sessions WHERE token=? AND expiry>?', sid, Date.now())
     if (!row || state.users[row.id]?.suspended) return false
     if (!code) return true
+    if (code.startsWith('W') && code.length === 25) return canWatch(broadcastRoom(code), row.id)
     const r = own(state.rooms, code)
     return (
       r &&
@@ -1223,5 +1364,7 @@ export function buildService(db, pass, signal, secure = false, moderatorId = '')
       (member(r, row.id) || r.pending.some((q) => q.id === row.id))
     )
   }
-  return { processRequest, prepare, session, photo, tick, nextAlarm, canSubscribe }
+  const matchesScope = (code, scope) =>
+    code === scope || (code?.length === 25 && state.rooms[scope]?.watchKey === code)
+  return { processRequest, prepare, session, photo, tick, nextAlarm, canSubscribe, matchesScope }
 }

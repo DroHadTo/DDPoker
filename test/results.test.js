@@ -40,7 +40,9 @@ test('Short invitations are unique, alphanumeric and survive restart. Login and 
   assert.throws(() => guest.send('room', { code }), /Sign in/)
 })
 
-test('Folded cards stay private. A winner by folds may reveal only once, with matching replay and no score change.', () => {
+test('Folded cards stay private. A winner by folds may reveal only once, with matching replay and no score change.', (t) => {
+  let now = Date.now()
+  t.mock.method(Date, 'now', () => now)
   const { a, code, end, restart } = ring()
   const { winner, loser, number } = end()
   const see = () =>
@@ -54,6 +56,8 @@ test('Folded cards stay private. A winner by folds may reveal only once, with ma
   restart()
   assert.ok(see().every(Boolean))
   assert.equal(a.send('finishes').length, 1)
+  assert.throws(() => a.send('deal', { code }), /show or muck/)
+  now += 15001
   const second = end()
   second.winner.send('disclose', { code, number: second.number, show: false })
   assert.throws(() => second.winner.send('disclose', { code, number: second.number, show: true }))

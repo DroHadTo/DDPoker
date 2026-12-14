@@ -83,7 +83,7 @@ export class Lounge extends DurableObject {
     for (const peer of this.ctx.getWebSockets()) {
       try {
         const { sid, code } = peer.deserializeAttachment() || {}
-        if (scope && scope !== code) continue
+        if (scope && !this.service.matchesScope(code, scope)) continue
         if (!this.service.canSubscribe(sid, '')) {
           peer.close(1008, 'Session ended')
           continue
@@ -107,7 +107,7 @@ export class Lounge extends DurableObject {
     }
   }
   webSocketMessage(ws, data) {
-    if (typeof data !== 'string' || !/^(?:[A-Z0-9]{5}|[A-F0-9]{12})?$/.test(data))
+    if (typeof data !== 'string' || !/^(?:[A-Z0-9]{5}|[A-F0-9]{12}|W[A-F0-9]{24})?$/.test(data))
       return ws.close(1008, 'Invalid subscription')
     const { sid } = ws.deserializeAttachment()
     ws.serializeAttachment({ sid, code: this.service.canSubscribe(sid, data) ? data : '' })
@@ -169,6 +169,7 @@ const assets = {
   '/': 'text/html; charset=utf-8',
   '/style.css': 'text/css',
   '/icons.js': 'application/javascript',
+  '/equity.js': 'application/javascript',
   '/call.js': 'application/javascript',
   '/app.js': 'application/javascript',
   '/art/gary.gif': 'image/gif',

@@ -1,4 +1,4 @@
-import { check, start, shuffle } from './engine.js'
+import { check, start, shuffle, RESULT_MS } from './engine.js'
 
 // All tables in a freezeout share one invite, clock and registration ledger.
 // Assign a permanent hand number across the event, including after a move.
@@ -93,7 +93,7 @@ export function settleRound(r, now = Date.now()) {
     r.champion = p.name
     r.places.unshift({ id: p.id, name: p.name, place: 1 })
     r.nextAt = 0
-  } else if (!r.paused) r.nextAt = now + 6500
+  } else if (!r.paused) r.nextAt = now + RESULT_MS
   return true
 }
 export function eventView(r, id) {

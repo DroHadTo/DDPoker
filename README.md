@@ -17,11 +17,19 @@ Share the link from **Invite friends**, for example `https://ddcompanion.com/gam
 - Skill is provisional before five rated games, then Bronze below 1,000, Silver from 1,000, Gold from 1,100, Platinum from 1,200 and Diamond from 1,350. These are entertainment ratings. Private play, repeated opponents and small samples can affect them.
 - Existing archived hands and completed tournaments are imported once. An unfinished tournament earns its rating only when it ends.
 
+## Live games and hand strength
+
+Signed-in players can open **Watch live** in the lobby and choose a public or private game. The feed shows table usernames, stacks, bets, the community cards and hands turned face up. Spectators can switch tournament tables. Watching grants no seat, invitation, chat, replay or host privileges. Private tables restrict participation. Their lobby listing uses a separate watch identifier and hides the room name and invitation code.
+
+From the flop through the river, your hand label shows the best hand you can make with the current board. Each board is evaluated separately. In Omaha this uses exactly two pocket cards and three community cards. The label makes no prediction about opponents.
+
+Percentages appear only during a face-up all-in with betting closed and cards still to come. They estimate the share of the main pot, including ties, split boards and qualifying low hands. Side pots and odd chips are excluded. Before the flop, ≈ marks 4,000 simulated boards. From the flop on, the browser counts every possible remaining runout using only exposed cards. The server deals each remaining street three seconds apart. The results stay visible for at least 15 seconds before another deal. Tap a winning amount for details, including returned bets.
+
 ## What other players see
 
 At an all-in showdown every live hand is tabled. In other contested showdowns, the final river aggressor shows first, or the first live seat left of the dealer on a checked river. All pot winners show, including side and split pots. Other live players can show or muck. When everyone else folds, the winner can keep their cards private. Folded hands stay hidden. The house rules follow [Poker TDA rules 13–19](https://www.pokertda.com/view-poker-tda-rules/) with automated tabling and settlement.
 
-**Show cards** reveals the entire hand to the table and to players reviewing the replay. **Muck** keeps it private. Doing nothing also keeps optional cards private. Tap your cards or the board to enlarge them.
+**Show cards** reveals the entire hand to the table, live viewers and players reviewing the replay. **Muck** keeps it private. Doing nothing also keeps optional cards private. Tap your cards or the board to enlarge them.
 
 ## Table chips
 
@@ -31,7 +39,7 @@ Each ring table allows one initial buy-in per account within the table's startin
 
 Choose **Tournaments → New tournament**. Select the maximum number of players and seats per table. Multi-table events support up to 100 players and 3–10 seats per table. A two-seat heads-up freezeout is also available through Create Table with a two-player field. Invite players and resolve requests, then choose **Start tournament**.
 
-Seats are shuffled at the first deal. All tables play one hand each per round. At the end of each round, the server combines tables whenever the remaining players fit and balances table sizes to within one player. Chips and time banks travel with the player. Use the trophy to see standings, moves and results. Entries lock at the start. A disconnected player's clock continues and the server checks or folds on timeout. A player can rejoin through the same invitation or My Tables.
+The blind countdown shows the next level and freezes during breaks. New blinds apply at the next deal. Seats are shuffled at the first deal. All tables play one hand each per round. At the end of each round, the server combines tables whenever the remaining players fit and balances table sizes to within one player. Chips and time banks travel with the player. Use the trophy to see standings, moves and results. Entries lock at the start. A disconnected player's clock continues and the server checks or folds on timeout. A player can rejoin through the same invitation or My Tables.
 
 ### Tournament hosts
 

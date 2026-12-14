@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { act, start, limits, view, shuffle, deck, evaluate } from '../engine.js'
+import { handName, act, start, limits, view, shuffle, deck, evaluate } from '../engine.js'
 const room = (stacks, cfg = {}) => ({
   cfg: { bb: 10, sb: 5, game: 'nlh', bank: 10, clock: 15, ...cfg },
   count: 0,
@@ -25,6 +25,7 @@ test('Known high hands, ace-low, exact Omaha cards and low qualifier', () => {
   assert.ok(e('4C 5D', '2H 3D 6C 8D 8H').high > e('AC 5D', '2H 3D 4C 8D 8H').high)
   assert.equal(e('2D 3D 6H 9H', 'AS KS QS JS 10S').name, 'High card')
   assert.equal(e('2D 3D', 'AS KS QS JS 10S').name, 'Straight flush')
+  assert.equal(handName(['2D', '3D'], ['AS', 'KS', 'QS', 'JS', '10S'], 'nlh'), 'Royal flush')
   assert.ok(e('AS 2D 9C JS', '4H 5D 7S 8H JC').low)
   assert.ok(!e('AS 2D 9C JS', '4H 5D 9D KH JC').low)
 })

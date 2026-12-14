@@ -121,6 +121,8 @@ test('Real API · registration, private access, duplicate play, restart, showdow
     const player = p.id === a.id ? one : two
     await player('disclose', { code, number: h.number, show: false })
   }
+  await assert.rejects(one('deal', { code }), /show or muck/)
+  await new Promise((resolve) => setTimeout(resolve, Math.max(0, h.showUntil - Date.now() + 30)))
   await one('deal', { code })
   h = (await two('room', { code })).hand
   const who = h.players[h.actor].id === a.id ? one : two

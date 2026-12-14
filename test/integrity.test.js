@@ -13,7 +13,6 @@ function room(extra = {}) {
   const cfg = { ...setup, observe: true, ...extra }
   const { code } = host.send('create', cfg)
   for (const [i, p] of [b, c].entries()) p.send('join', { code, stack: cfg.stack, pos: i + 1 })
-  spectator.send('observe', { code })
   const snapshot = () =>
     f.db.prepare("SELECT body FROM entities WHERE kind='rooms' AND id=?").get(code).body
   const withId = (id) => players.find((x) => x.me.id === id)
@@ -50,7 +49,7 @@ test('Browser copies cannot rewrite cards, active seat, deck or chips, including
   const before = snapshot()
   for (const p of [host, b, c, spectator, outside]) {
     // Simulate local display edits on a JSON copy, precisely as a browser sees it.
-    const data = JSON.parse(JSON.stringify(p.send('room', { code })))
+    const data = JSON.parse(JSON.stringify(p.send(p === spectator ? 'observe' : 'room', { code })))
     if (p === outside) {
       assert.equal(data.hand, undefined)
       continue
@@ -146,18 +145,27 @@ test('Ring seats have one buy-in. Leaving and restarting preserve both wins and 
     assert.ok(back.ledger.every((s) => !Object.hasOwn(s, 'reserved')))
   }
 })
-test('A zero balance stays zero even after releasing the seat', () => {
-  const { host, code, withId, restart } = room({ stack: 10 })
+test('A zero balance stays zero even after releasing the seat', (t) => {
+  let now = Date.now()
+  t.mock.method(Date, 'now', () => now)
+  const { host, code, withId, restart, tick } = room({ stack: 10 })
   let busted
   for (let trial = 0; trial < 8 && !busted; trial++) {
     let h = host.send('deal', { code }).hand
-    while (!h.done)
-      h = withId(h.players[h.actor].id).send('act', {
-        code,
-        type: 'call',
-        turn: h.turn,
-        number: h.number,
-      }).hand
+    while (!h.done) {
+      if (h.runoutAt) {
+        now = h.runoutAt
+        tick()
+        h = host.send('room', { code }).hand
+      } else
+        h = withId(h.players[h.actor].id).send('act', {
+          code,
+          type: 'call',
+          turn: h.turn,
+          number: h.number,
+        }).hand
+    }
+    now += 15001
     busted = h.players.find((p) => p.stack === 0)
   }
   assert.ok(busted)

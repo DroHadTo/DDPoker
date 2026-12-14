@@ -105,8 +105,12 @@ test('Knocked-out host can spectate, pause and transfer after a merge without se
     const actor = players.find((p) => p.me.id === h.players[h.actor].id)
     actor.send('act', { code, turn: h.turn, number: h.number, type: 'call' })
   }
+  for (let i = 0; i < 3; i++) {
+    advance(3001)
+    tick()
+  }
   assert.equal(read(host).event.merge, true)
-  advance(6501)
+  advance(15001)
   tick()
   const out = read(host)
   assert.ok(out.event.eliminated && out.hosting.staff)
@@ -189,7 +193,7 @@ test('No one is promoted from the gallery or an empty room, and check-ins clean 
   const { host, code, join, client, read, advance, next, tick, db } = table(t, { observe: true })
   const a = join('Returning')
   const spectator = client('Spectator')
-  spectator.send('observe', { code })
+  assert.throws(() => spectator.send('observe', { code }), /unavailable/)
   const bot = host.send('bot', { code }).seats.find((p) => p.bot)
   assert.throws(() => host.send('cohost', { code, id: bot.id }))
   assert.throws(() => host.send('transfer', { code, id: spectator.me.id }))

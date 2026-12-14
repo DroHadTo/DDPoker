@@ -51,6 +51,7 @@ const publicFiles = new Map(
     'icons.js',
     'app.js',
     'call.js',
+    'equity.js',
     'style.css',
     'art/ddpoker.jpeg',
     'art/poker.png',

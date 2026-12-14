@@ -154,6 +154,7 @@ async function api(op, params = {}) {
 let stream
 function clearPrivate() {
   stop()
+  stopEquity()
   modal.close()
   modal.innerHTML = ''
   stream?.close()
@@ -264,6 +265,45 @@ function friends() {
   ${u.friends.map((p) => `<div class="friend">${avatar(p)}${btn('player:' + p.id, `<span>${esc(p.name)}<small class="status ${p.online ? '' : 'off'}" ${p.online == null ? 'hidden' : ''}><i></i>${p.online == null ? '' : p.online ? 'Online' : 'Offline'}</small></span>`, '', 'flat')}${btn('dm:' + p.id, '', 'MessageCircle', 'flat', 'Chat')}</div>`).join('') || empty('Add a friend by username to chat or invite them to play.')}
   ${btn('addFriend', 'Add friend', 'Plus', 'outline wide')}`
 }
+function watchList() {
+  const games = H.broadcasts || []
+  const group = (isPublic, title) => {
+    const tables = games.filter((t) => t.public === isPublic)
+    return (
+      '<section class="liveGroup"><h3>' +
+      title +
+      ' <span>' +
+      tables.length +
+      '</span></h3>' +
+      (tables
+        .map(
+          (t) => `<div class="liveGame">${icon(isPublic ? 'Globe2' : 'Lock', 18)}
+        <div><strong>${esc(t.name)}</strong><small>${game(t.game)} · ${t.tourney ? 'Tournament' : 'Ring'} · ${t.seats} players${t.tables > 1 ? ' · ' + t.tables + ' tables' : ''}</small></div>
+        ${btn('spectate:' + t.key, 'Watch', 'Eye', 'outline')}</div>`,
+        )
+        .join('') ||
+        '<small>No live ' + (isPublic ? 'public' : 'private') + ' games right now.</small>') +
+      '</section>'
+    )
+  }
+  return (
+    '<section class="liveLobby"><h2><i></i>Watch live</h2><small>Watch the action and revealed cards. Private seats still require an invitation.</small>' +
+    group(true, 'Public games') +
+    group(false, 'Private games') +
+    '</section>'
+  )
+}
+async function spectate(key, desk = 1) {
+  const next = await api('watch', { key, table: desk })
+  stop()
+  modal.close()
+  window.history.replaceState(null, '', entry)
+  r = next
+  page = 'Table'
+  if (stream instanceof WebSocket && stream.readyState === 1) stream.send(r.code)
+  table()
+  scrollTo(0, 0)
+}
 function browser() {
   const publicRooms = H.rooms.filter(
     (t) =>
@@ -281,7 +321,7 @@ function browser() {
 function lobby() {
   frame(`<section class="hero"><div><div class="eyebrow">DOGINAL DOGS</div><h1>The Lounge</h1></div>
   <div class="cta">${btn('new', 'Create Table', 'Plus', 'green')}${btn('joinCode', 'Join Table', 'LogIn', 'outline')}</div></section>
-  <section class="dashboard"><div id="browser">${browser()}</div><div class="social">${friends()}</div></section>`)
+  <section class="dashboard"><div id="browser">${browser()}${watchList()}</div><div class="social">${friends()}</div></section>`)
 }
 function head(title) {
   return `<div class="heading">${btn('go:Lobby', 'Lobby', 'ArrowLeft', 'flat')}<h1>${title}</h1></div>`
@@ -298,6 +338,7 @@ function create(tourney = false) {
   <label><input type="radio" name="access" value="private" checked>${icon('Lock')} Private</label>
   <label><input type="radio" name="access" value="public">${icon('Globe2')} Public</label></div></fieldset>`
   }
+  <small>All live games can be watched from the lobby. Spectators see table usernames, bets and revealed cards. Private tables restrict who can join.</small>
   <div class="fields"><label>Game<select name="game"><option value="nlh">No-Limit Hold’em</option><option value="plo">Pot-Limit Omaha</option><option value="hilo">Omaha Hi/Lo</option></select></label>
   <fieldset><legend>Seats</legend><div class="step">${btn('size:-1', '', 'Minus', 'flat', 'Fewer seats')}<output id="size">${tourney ? 10 : 6}</output>${btn('size:1', '', 'Plus', 'flat', 'More seats')}</div></fieldset></div>
   <div class="fields trio">${num('sb', 'Small blind', 5, 1, 50000)}${num('bb', 'Big blind', 10, 2, 100000)}${num('stack', 'Starting chips', 1000, 2)}</div>
@@ -309,7 +350,7 @@ function create(tourney = false) {
   ${tourney ? '' : '<small>Ring games allow one buy-in per account. No top-ups or stack edits.</small>'}
   <div class="fields">${num('min', 'Min buy-in · 0 fixed', 0)}${num('max', 'Max buy-in · 0 fixed', 0)}</div>
   <div class="fields">${num('ante', 'Ante', 0, 0, 100000)}${num('bomb', 'Bomb pot every N hands', 0, 0, 100)}</div>
-  ${toggle('auto', 'Automatic next hand', true)}${toggle('straddle', 'Forced straddle · 3+ seats')}${toggle('double', 'Double board')}${toggle('twice', 'Run it twice · unanimous vote')}${toggle('bounty', '7-2 showdown bounty · 1 BB each')}${toggle('observe', 'Allow spectators · public cards only')}${toggle('rabbit', 'Rabbit hunting')}${tourney ? '<input type="hidden" name="tourney" value="yes">' : toggle('tourney', 'Tournament freezeout', false)}
+  ${toggle('auto', 'Automatic next hand', true)}${toggle('straddle', 'Forced straddle · 3+ seats')}${toggle('double', 'Double board')}${toggle('twice', 'Run it twice · unanimous vote')}${toggle('bounty', '7-2 showdown bounty · 1 BB each')}${toggle('rabbit', 'Rabbit hunting')}${tourney ? '<input type="hidden" name="tourney" value="yes">' : toggle('tourney', 'Tournament freezeout', false)}
   ${!tourney ? num('field', 'Tournament entries · 2–100', 10, 2, 100) + num('level', 'Minutes per tournament level', 10, 1, 120) : ''}
   <small>Freezeouts lock entries after the first deal, use equal stacks and timed automatic hands. Blinds double each level. No refills.</small>
   </div></details>
@@ -593,14 +634,55 @@ function seats() {
             : ''
       : ''
     const isMe = p?.id === u.id
-    return `<div class="seat ${active ? 'acting' : ''} ${win ? 'won' : ''} ${isMe ? 'self' : ''}" style="${pos((i + n - at) % n, n)}">
+    const open =
+      a &&
+      !a.fold &&
+      (h.runoutAt ||
+        (h.done &&
+          (['required', 'shown'].includes(a.disclosure) || (isMe && a.disclosure === 'hidden'))))
+    const stack = a && !h.done ? a.stack : p?.stack
+    const status =
+      isMe && a?.disclosure === 'hidden'
+        ? 'Private'
+        : active
+          ? isMe
+            ? 'Your turn'
+            : 'Acting'
+          : win
+            ? 'Winner'
+            : p?.away
+              ? 'Away'
+              : p?.exit
+                ? 'Leaving'
+                : a?.fold
+                  ? 'Fold'
+                  : p?.online === false
+                    ? 'Offline'
+                    : ''
+    const badge =
+      a && !h.done
+        ? a.fold
+          ? 'Fold'
+          : a.put
+            ? 'Bet ' + fmt(a.put)
+            : a.stack === 0
+              ? 'All in'
+              : a.paid
+                ? 'In ' + fmt(a.paid)
+                : a.last || ''
+        : ''
+    const target = open ? 'exposed:' + a.id : r.watching ? '' : p?.bot ? 'manage' : 'player:' + p?.id
+    return `<div data-chair="${p?.id || ''}" class="seat ${open ? 'up' : ''} ${active ? 'acting' : ''} ${win ? 'won' : ''} ${isMe ? 'self' : ''}" style="${pos((i + n - at) % n, n)}">
     ${
       p
-        ? `<button class="player" data-do="${p.bot ? 'manage' : 'player:' + p.id}">${avatar(p)}${blind ? '<em>' + blind + '</em>' : ''}
-    <strong>${esc(p.name)}</strong><b>${fmt(a && !h.done ? a.stack : p.stack)}</b></button>
-    ${a && !a.fold && (!isMe || h.done) && (!h.done || (a.cards.some(Boolean) && !['hidden', 'mucked'].includes(a.disclosure))) ? cards(a.cards) : ''}
-    <small>${active ? (isMe ? 'Your turn' : 'Acting') : win ? 'Winner' : p.away ? 'Away' : p.exit ? 'Leaving' : a && !h.done ? a.last || '' : p.online === false ? 'Offline' : ''}</small>`
-        : btn('select:' + i, 'Seat ' + (i + 1), 'Plus', 'open')
+        ? `<button class="player" ${target ? 'data-do="' + target + '"' : 'disabled'} aria-label="${esc(p.name)}, ${fmt(stack)} chips left${a ? ', bet ' + fmt(a.put) + ', committed ' + fmt(a.paid) : ''}${open ? ', tap to enlarge cards' : ''}">
+    ${open ? cards(a.cards) : avatar(p)}${blind ? '<em>' + blind + '</em>' : ''}
+    <strong>${esc(p.name)}</strong><b class="balance">${fmt(stack)}</b></button>
+    ${a && !a.fold && !isMe && !h.done && !open ? cards(a.cards) : ''}
+    ${a && h.runoutAt && !a.fold ? '<small class="chance" data-odds="' + a.id + '">…</small>' : '<small class="betTag" title="' + esc(a ? 'In pot · ' + fmt(a.paid) : status) + '">' + esc(badge || status) + '</small>'}`
+        : r.watching
+          ? ''
+          : btn('select:' + i, 'Seat ' + (i + 1), 'Plus', 'open')
     }
    </div>`
   }).join('')
@@ -608,12 +690,39 @@ function seats() {
 function canDeal() {
   return r.seats.filter((s) => s.stack > 0 && (r.cfg.tourney || !s.away)).length >= 2
 }
+function awards(h) {
+  const rows = new Map()
+  for (const w of h.results) {
+    if (w.refund) continue
+    const row = rows.get(w.id) || { name: w.name, amount: 0, labels: new Set() }
+    row.amount += w.amount
+    row.labels.add(!h.showdown ? 'Won by folds' : w.label.replace(/^(Main|Side) pot( [12])? · /, ''))
+    rows.set(w.id, row)
+  }
+  return [...rows.values()]
+}
+function summaryBar(h) {
+  if (!h?.done) return ''
+  const rows = awards(h)
+  return `<div class="payouts" aria-live="polite">${rows.map((w) => `<button data-do="result" class="award flat">${icon('Trophy', 18)}<span><strong>${esc(w.name)} ${rows.length === 1 ? 'won' : 'wins'} ${fmt(w.amount)}</strong><small>${esc([...w.labels].join(' + '))}</small></span></button>`).join('')}</div>`
+}
 function board() {
   const h = r.hand
   if (!h)
     return `<div class="waiting"><b>${r.seats.length} / ${r.cfg.size} seated</b><small>${canDeal() ? 'Ready to play' : 'Waiting for players'}</small></div>`
-  return `<div class="board" data-do="zoom" role="button" tabindex="0" aria-label="Enlarge table cards"><small>${h.street} · #${h.number}</small><strong>${chip(3)} Pot ${fmt(h.pot)}</strong>${cards(h.board)}${h.second.length ? cards(h.second) : ''}
- ${h.done ? `<small class="winners">${[...new Set(h.results.filter((w) => !w.refund).map((w) => w.name))].map(esc).join(' + ')} won</small>` : ''}</div>`
+  const contested = h.pot - h.results.reduce((sum, w) => sum + (w.refund ? w.amount : 0), 0)
+  return `<div class="board" data-do="zoom" role="button" tabindex="0" aria-label="Enlarge table cards"><small>${h.street} · #${h.number}</small><strong class="potTotal"><span class="bankChips">${chip(3)}${contested >= h.bb * 2 ? chip(1) : ''}${contested >= h.bb * 5 ? chip(4) : ''}</span> Pot ${fmt(contested)}</strong>${cards(h.board)}${h.second.length ? cards(h.second) : ''}
+ </div>`
+}
+function madeHand(h) {
+  if (!h?.made?.length) return ''
+  return (
+    '<span class="madeHand">' +
+    h.made
+      .map((v, i) => '<span>' + (h.made.length > 1 ? 'B' + (i + 1) + ' · ' : '') + esc(v) + '</span>')
+      .join('') +
+    '</span>'
+  )
 }
 function controls() {
   const h = r.hand,
@@ -624,6 +733,25 @@ function controls() {
     p = h?.players.find((x) => x.id === u.id)
   const active = playing && h.players[h.actor]
   let content = ''
+  if (r.watching || h?.runoutAt) {
+    const subtitle = h?.runoutAt
+      ? 'All in · Main pot equity'
+      : h.done
+        ? r.champion
+          ? 'Champion · ' + esc(r.champion)
+          : 'Spectating'
+        : h.vote
+          ? 'Runout vote'
+          : esc(active.name) + ' to act'
+    return (
+      '<div class="buttons"><strong>' +
+      subtitle +
+      '</strong><b id="clock"></b>' +
+      (h.done ? btn('result', 'Result', 'Trophy', 'outline') : '') +
+      (r.watching && !h.done ? '<small>Watching</small>' : '') +
+      '</div>'
+    )
+  }
   const choices =
     p?.disclosure === 'hidden' && h?.done
       ? btn('showCards:' + h.number, 'Show cards', 'Eye', 'green') +
@@ -675,10 +803,10 @@ function controls() {
               ? 'Paused'
               : 'Round complete'
     } else if (host) {
-      if (canDeal()) content += btn('deal', h ? 'Next hand' : 'Start game', 'Play', 'green')
+      if (canDeal() && !r.nextAt) content += btn('deal', h ? 'Next hand' : 'Start game', 'Play', 'green')
       if (r.seats.length < c.size && !r.started) content += btn('bot', 'Add bot', 'Dices', 'outline')
       if (r.seats.length < c.size) content += btn('invite', 'Invite', 'UserPlus', 'outline')
-    } else if (me) content += 'Waiting for the host'
+    } else if (me && !r.nextAt) content += 'Waiting for the host'
     if (choices) content = choices + content.replace('Waiting for the host', '')
     if (h) content += btn('result', 'Result', 'Trophy', 'flat')
     if (h && c.rabbit && !h.showdown && h.board.length < 5 && me)
@@ -689,7 +817,100 @@ function controls() {
     content += btn('pause', 'Resume', 'Play', 'green')
   if (r.event?.eliminated && host && !r.champion)
     content += btn('hosts', 'Manage hosts', 'UsersRound', 'outline')
-  return `${p && !p.fold && (playing || choices) ? '<button data-do="zoom" aria-label="Enlarge cards" class="pocket flat">' + cards(p.cards) + '</button>' : ''}<div class="buttons">${content}</div>`
+  return `${p && !p.fold && (playing || choices) ? '<button data-do="zoom" aria-label="Enlarge cards and hand rank" class="pocket flat">' + cards(p.cards) + madeHand(h) + '</button>' : ''}<div class="buttons">${content}</div>`
+}
+let calculator, calculation, percentages
+function stopEquity() {
+  calculator?.terminate()
+  calculator = calculation = percentages = null
+}
+function paintEquity() {
+  if (!percentages) return
+  for (const el of document.querySelectorAll('[data-odds]')) {
+    const i = calculation.ids.indexOf(el.dataset.odds)
+    if (i < 0) continue
+    const rate = percentages.percent[i]
+    el.textContent = (percentages.exact ? '' : '≈') + rate.toFixed(1) + '%'
+    el.title =
+      'Expected share of main pot · ' +
+      (percentages.exact ? 'All possible runouts' : percentages.runs + ' simulations')
+  }
+}
+function equity(h) {
+  if (!h?.runoutAt || h.done || !document.querySelector('[data-odds]')) return stopEquity()
+  const live = h.players.filter((p) => !p.fold)
+  if (!live.some((p) => p.stack === 0) || live.some((p) => !p.cards.every(Boolean))) return stopEquity()
+  const request = { game: h.game, board: h.board, second: h.second, hands: live.map((p) => p.cards) }
+  const ids = live.map((p) => p.id)
+  const key = JSON.stringify([ids, request])
+  if (calculation?.key === key) return paintEquity()
+  stopEquity()
+  calculation = { key, ids }
+  const worker = (calculator = new Worker(new URL('./equity.js', import.meta.url), { type: 'module' }))
+  worker.onmessage = ({ data }) => {
+    if (calculator !== worker || calculation.key !== data.key) return
+    percentages = data
+    paintEquity()
+    worker.terminate()
+  }
+  worker.onerror = () => {
+    if (calculator === worker)
+      document.querySelectorAll('[data-odds]').forEach((el) => (el.hidden = true))
+  }
+  worker.postMessage({ ...request, key })
+}
+let previousBets = new Map()
+function moveChips(h, same) {
+  const pot = $('.arena .bankChips')
+  if (!pot) return
+  const center = pot.getBoundingClientRect()
+  function flight(id, amount, toPlayer = false) {
+    const seat = $('.arena [data-chair="' + id + '"] .balance')
+    if (!seat || amount <= 0) return
+    const rect = seat.getBoundingClientRect()
+    const x = rect.left + rect.width / 2 - center.left - center.width / 2
+    const y = rect.top + rect.height / 2 - center.top - center.height / 2
+    const colors = [1000, 500, 100, 25, 10, 5, 1]
+    let stack = []
+    for (let i = 0; i < colors.length; i++)
+      while (amount >= colors[i] && stack.length < 5) {
+        amount -= colors[i]
+        stack.push(6 - i)
+      }
+    stack.forEach((color, i) => {
+      const node = document.createElement('span')
+      node.className = 'movingChip'
+      node.setAttribute('aria-hidden', 'true')
+      node.innerHTML = chip(color)
+      node.style.left = center.left + center.width / 2 + 'px'
+      node.style.top = center.top + center.height / 2 + 'px'
+      document.body.append(node)
+      const seatFrame = { transform: 'translate(' + x + 'px,' + y + 'px) scale(.8)', opacity: 0.35 }
+      const potFrame = { transform: 'translate(0,0) scale(1)', opacity: 1 }
+      const frames = [
+        seatFrame,
+        {
+          transform: 'translate(' + (x * 0.56 + 5 * i) + 'px,' + (y * 0.56 - 14) + 'px) scale(1.12)',
+          opacity: 1,
+        },
+        potFrame,
+      ]
+      const animation = node.animate(toPlayer ? frames.reverse() : frames, {
+        duration: 540,
+        delay: 35 * i + (toPlayer ? 680 : 0),
+        fill: 'backwards',
+        easing: 'ease-in-out',
+      })
+      animation.finished.catch(() => {}).finally(() => node.remove())
+    })
+  }
+  for (const p of h.players) {
+    const delta = p.paid - (same ? previousBets.get(p.id) || 0 : 0)
+    if (delta > 0 && (same || h.turn <= 1)) flight(p.id, delta)
+  }
+  if (h.done && same && !lastDone) {
+    for (const w of h.results) flight(w.id, w.amount, true)
+  }
 }
 let lastHand = '',
   lastStage = -1,
@@ -702,6 +923,7 @@ function animateTable(h) {
     !document.body.classList.contains('reduce') &&
     !matchMedia('(prefers-reduced-motion: reduce)').matches
   ) {
+    moveChips(h, key === lastHand)
     const anim = (s, frames, duration = 350) =>
       document.querySelectorAll(s).forEach((node, i) =>
         node.animate(frames, {
@@ -733,6 +955,7 @@ function animateTable(h) {
         650,
       )
   }
+  previousBets = new Map(h.players.map((p) => [p.id, p.paid]))
   lastHand = key
   lastStage = h.stage
   lastPot = h.pot
@@ -843,7 +1066,7 @@ function quickSeat() {
 function privacy() {
   popup(
     'Your privacy',
-    `<p>Players see your username, chips and game actions. Your bio and notes stay private. Photos, presence and the seasonal list are opt-in. The public leaderboard shows a random alias, rating, rank, level and game count. You can choose to list your username instead.</p>
+    `<p>Any signed-in player can watch live public and private games. Viewers see table usernames, chip counts, betting actions and revealed cards. Private games restrict joining. Spectators cannot see chat, profiles, room codes or hidden hands. Your bio and notes stay private. Photos, presence and the seasonal list are opt-in. The public leaderboard shows a random alias, rating, rank, level and game count. You can choose to list your username instead.</p>
  <p>Table members see chat. Friends receive the messages you send. Anyone with a table invitation can request a seat. Set a password or require approval for private games.</p>
  <p>The operator stores credentials as salted hashes, session hashes, game history, photos, messages and reports. Direct messages are not end-to-end encrypted. Do not share private details in them. Optional calls can expose your network address to other participants.</p>
  <p>Use a unique password. Generate a recovery key in Profile and store it privately.</p>`,
@@ -857,22 +1080,25 @@ function table() {
   const announce =
     changed && lastOffice.startsWith(r.code + '-') && lastOffice !== r.code + '-' + changed.version
   lastOffice = r.code + '-' + (changed?.version || 0)
-  const myTurn = h && !h.done && !h.vote && h.players[h.actor].id === u.id ? h.number + '-' + h.turn : ''
+  const myTurn =
+    h && !h.done && !h.vote && !h.runoutAt && h.players[h.actor].id === u.id
+      ? h.number + '-' + h.turn
+      : ''
   if (myTurn && myTurn !== lastTurn) ping()
   lastTurn = myTurn
-  const details = `<small>${r.hosting?.takeoverAt ? 'Host away · ' : ''}${r.event?.tables ? 'T' + r.event.table + ' · ' : ''}${game(c.game)} · ${h?.sb || c.sb}/${h?.bb || c.bb} ${c.tourney ? '· Level ' + ((h?.level || 0) + 1) : ''} ${r.paused ? '· Paused after hand' : ''}</small>`
+  const details = `<small>${r.hosting?.takeoverAt ? 'Host away · ' : ''}${r.event?.tables ? 'T' + r.event.table + ' · ' : ''}${game(c.game)} · ${h?.sb || c.sb}/${h?.bb || c.bb} ${c.tourney ? '· Level ' + ((h?.level || 0) + 1) : ''} ${r.paused ? ' · Paused' : ''}</small>${r.levelStart ? '<span id="blindClock"></span>' : ''}`
   app.innerHTML = `<main class="game"><div class="roomhead">${btn('go:Lobby', '', 'ArrowLeft', 'flat', 'Lobby')}<div><h2>${esc(c.name)}</h2>${details}</div>
- <div class="tools">${r.hasAccess ? (c.tourney ? btn('standings', '', 'Trophy', 'flat', 'Standings') : btn('call', '', 'Phone', 'flat', 'Voice and video') + btn('invite', '', 'UserPlus', 'flat', 'Invite friends')) + btn('chat', '', 'MessagesSquare', 'flat', 'Table chat') + btn('log', '', 'History', 'flat', 'Log and ledger') + btn('manage', r.pending.length ? String(r.pending.length) : '', 'Settings', 'outline', 'Table options') : ''}</div></div>
+ <div class="tools">${r.watching ? '<span class="onAir">● Live</span>' + (r.event?.tables > 1 ? btn('tables', 'T' + r.event.table, 'Table2', 'outline', 'Choose table') : '') : r.hasAccess ? (c.tourney ? btn('standings', '', 'Trophy', 'flat', 'Standings') : btn('call', '', 'Phone', 'flat', 'Voice and video') + btn('invite', '', 'UserPlus', 'flat', 'Invite friends')) + btn('chat', '', 'MessagesSquare', 'flat', 'Table chat') + btn('log', '', 'History', 'flat', 'Log and ledger') + btn('manage', r.pending.length ? String(r.pending.length) : '', 'Settings', 'outline', 'Table options') : ''}</div></div>
  ${
-   r.hasAccess && r.event && !r.started
+   !r.watching && r.hasAccess && r.event && !r.started
      ? registration()
      : r.hasAccess
        ? `<section class="stage" data-size="${r.event?.round ? r.seats.length : c.size}">${floor()}<div class="arena">${felt()}${board()}${seats()}</div></section>
- <section class="tray">${controls()}</section>`
+ ${summaryBar(h)}<section class="tray">${controls()}</section>`
        : `<section class="joinback"><div class="panel"><h1>${esc(c.name)}</h1><p>${details}</p>
  <p>Hosted by ${esc(r.owner)} · ${r.seats.length}/${c.field || c.size} entered</p>
  <p>${c.approval ? 'Host approval required' : 'Open seating'} · ${c.clock ? c.clock + ' seconds per turn' : 'No clock'}</p>${rules()}
- ${c.observe && !r.pending.length ? btn('observe', 'Watch table', 'Eye', 'flat gold') : ''}
+ ${r.broadcast ? btn('spectate:' + r.broadcast, 'Watch table', 'Eye', 'flat gold') : ''}
  ${r.pending.length ? `<p>${r.pending[0].pos < 0 ? 'On the waitlist' : 'Waiting for host approval'}</p>${btn('cancel', 'Withdraw request', '', 'outline wide')}` : c.tourney && (r.started || r.seats.length >= (c.field || c.size)) ? empty(r.started ? 'Registration closed.' : 'Tournament full.') : joinForm()}
  </div></section>`
  }</main>`
@@ -897,10 +1123,11 @@ function table() {
   if (announce) toast(changed.message)
   animateTable(h)
   updateClock()
+  equity(h)
 }
 function rules() {
   const c = r.cfg
-  return `<small>${[c.tourney ? 'Freezeout · ' + c.level + ' min levels' : 'Ring game', c.double && 'Double board', c.twice && 'Run it twice vote', c.bounty && '7-2 bounty', c.observe && 'Spectators allowed', c.ante && 'Ante ' + c.ante, c.straddle && 'Straddle', c.bomb && 'Bomb pot every ' + c.bomb, c.rabbit && 'Rabbit hunting'].filter(Boolean).join(' · ')}</small>`
+  return `<small>${[c.tourney ? 'Freezeout · ' + c.level + ' min levels' : 'Ring game', c.double && 'Double board', c.twice && 'Run it twice vote', c.bounty && '7-2 bounty', 'Live spectators · table usernames and revealed cards', c.ante && 'Ante ' + c.ante, c.straddle && 'Straddle', c.bomb && 'Bomb pot every ' + c.bomb, c.rabbit && 'Rabbit hunting'].filter(Boolean).join(' · ')}</small>`
 }
 function joinForm(preferred) {
   const c = r.cfg
@@ -973,6 +1200,22 @@ function replayFrame() {
 }
 function updateClock() {
   updateHandoff()
+  const clock = $('#blindClock')
+  if (clock && r?.levelStart) {
+    const now = r.frozenAt || Date.now() + skew
+    const step = r.cfg.level * 60000
+    const current = r.hand?.level || 0
+    const next = Math.min(15, Math.max(current + 1, Math.floor((now - r.levelStart) / step)))
+    const left = Math.max(0, Math.ceil((r.levelStart + step * next - now) / 1000))
+    const value = Math.floor(left / 60) + ':' + String(left % 60).padStart(2, '0')
+    const blinds = fmt(r.cfg.sb * 2 ** next) + '/' + fmt(r.cfg.bb * 2 ** next)
+    clock.textContent =
+      current >= 15
+        ? 'Final level'
+        : (r.frozenAt ? 'Paused · ' : '') +
+          (left ? '↑ ' + blinds + ' in ' + value : 'Next hand · ' + blinds)
+    clock.title = 'Next blinds · ' + blinds
+  }
   const deal = $('.tray [data-do=deal]')
   if (deal && r?.waitUntil) {
     const left = Math.ceil((r.waitUntil - Date.now() - skew) / 1000)
@@ -981,9 +1224,11 @@ function updateClock() {
   }
   const el = $('#clock')
   if (!el || !r) return
-  const time = r.hand?.deadline || r.nextAt
+  const time = r.hand?.runoutAt || r.hand?.deadline || r.nextAt
   el.textContent = time
-    ? (r.nextAt ? 'Next in ' : '') + Math.max(0, Math.ceil((time - Date.now() - skew) / 1000)) + 's'
+    ? (r.nextAt ? 'Next in ' : r.hand?.runoutAt ? 'Deal in ' : '') +
+      Math.max(0, Math.ceil((time - Date.now() - skew) / 1000)) +
+      's'
     : ''
 }
 setInterval(updateClock, 250)
@@ -1026,6 +1271,7 @@ async function go(s) {
   if (s === 'More') return popup('More', `<div class="more">${menu(nav.slice(2))}</div>`)
   rev++
   r = null
+  stopEquity()
   page = s
   window.history.replaceState(null, '', entry)
   if (page === 'Leaderboard') window.history.replaceState(null, '', entry + '#leaderboard')
@@ -1096,16 +1342,21 @@ function fillDm(id) {
     .join('')
   $('#dmfeed').scrollTop = $('#dmfeed').scrollHeight
 }
-function zoomCards(h) {
+function zoomCards(h, focus) {
   if (!h) return
   const self = h.players.find((p) => p.id === u.id)
   popup(
     'Hand #' + h.number,
     `<div class="enlarged">
+ ${h.players
+   .filter((p) => p.id !== u.id && !p.fold && p.cards.every(Boolean))
+   .sort((a, b) => Number(b.id === focus) - Number(a.id === focus))
+   .map((p) => '<h3>' + esc(p.name) + '</h3>' + cards(p.cards))
+   .join('')}
  ${self ? '<h3>Your cards' + (self.fold ? ' · Folded' : '') + '</h3>' + cards(self.cards) : ''}
  ${h.board.length ? '<h3>Board</h3>' + cards(h.board) : ''}
  ${h.second.length ? '<h3>Second board</h3>' + cards(h.second) : ''}
- ${h.done ? btn('result', 'Hand result', 'Trophy', 'outline wide') : ''}
+ ${h.done ? btn('result', 'Hand result', 'Trophy', 'outline wide') : h.runoutAt ? '<p class="oddsNote">All-in equity is your expected share of the main pot, including ties and split boards. ≈ marks a preflop estimate. After the flop, every possible runout is counted.</p>' : madeHand(h)}
  ${btn('dismiss', 'Back to table', 'ArrowLeft', 'green wide')}</div>`,
     'zoom',
   )
@@ -1129,11 +1380,13 @@ function resultPanel(h) {
   popup(
     'Hand #' + h.number,
     `<div class="outcome">
- ${h.results.map((w) => `<div class="row"><div>${esc(w.name)}<small>${esc(w.label)}</small></div><b>+${fmt(w.amount)}</b></div>`).join('')}
+ ${h.results.map((w) => `<div class="row"><div><strong>${esc(w.name)}</strong><small>${esc(w.refund ? 'Uncalled chips returned' : h.showdown ? w.label : 'Won by folds')}</small></div><b>${w.refund ? '' : '+'}${fmt(w.amount)}</b></div>`).join('')}
+ ${h.board.length ? '<h3>Board</h3>' + cards(h.board) : ''}
+ ${h.second.length ? '<h3>Second board</h3>' + cards(h.second) : ''}
  ${visible || '<p>No hand was required to show.</p>'}
  ${self && !open.includes(self) ? '<div class="revealRow"><strong>Your cards · Private</strong>' + cards(self.cards) + '</div>' : ''}
- ${self?.disclosure === 'hidden' ? '<p>Showing shares your cards with the table and in replays. Muck or do nothing to keep them private.</p><div class="buttons">' + btn('showCards:' + h.number, 'Show cards', 'Eye', 'green') + btn('muckCards:' + h.number, 'Muck', '', 'outline') + '</div>' : ''}
- ${btn('log', 'View ledger', 'History', 'outline wide')}</div>`,
+ ${self?.disclosure === 'hidden' ? '<p>Showing shares your cards with players and live spectators. The cards also appear in table replays. Muck or do nothing to keep them private.</p><div class="buttons">' + btn('showCards:' + h.number, 'Show cards', 'Eye', 'green') + btn('muckCards:' + h.number, 'Muck', '', 'outline') + '</div>' : ''}
+ ${r.watching ? '' : btn('log', 'View ledger', 'History', 'outline wide')}</div>`,
     'result',
   )
   modal.dataset.hand = String(h.number)
@@ -1182,6 +1435,20 @@ async function click(action) {
     if (k !== 'transfer') hostPanel()
     return
   }
+  if (k === 'tables' && r.watching)
+    return popup(
+      'Watch a table',
+      '<div class="buttons">' +
+        Array.from({ length: r.event.tables }, (_, i) =>
+          btn(
+            'desk:' + (i + 1),
+            'Table ' + (i + 1),
+            'Table2',
+            i + 1 === r.event.table ? 'green' : 'outline',
+          ),
+        ).join('') +
+        '</div>',
+    )
   if (k === 'standings')
     return popup(r.champion ? 'Final results' : 'Standings', standings(), 'standings')
   if (k === 'privacy') return privacy()
@@ -1408,7 +1675,8 @@ async function click(action) {
   if (k === 'collapse') return $('#callbar').classList.toggle('collapsed')
   if (k === 'hang') return stop()
   if (k === 'manage') return manage()
-  if (k === 'observe') return send('observe', { password: $('#join [name=password]')?.value || '' })
+  if (k === 'spectate') return spectate(x)
+  if (k === 'desk') return spectate(r.code, +x)
   if (k === 'vote') return send('vote', { number: h.number, yes: x === 'yes' })
   if (k === 'select') {
     if (r.seats.some((s) => s.id === u.id)) return toast('You already have a seat.')
@@ -1495,6 +1763,7 @@ async function click(action) {
       cards((await api('rabbit', { code: r.code })).rabbit) + '<p>The result stays the same.</p>',
     )
   if (k === 'result') return resultPanel(h)
+  if (k === 'exposed') return zoomCards(h, x)
   if (k === 'zoom') return zoomCards(h)
   if (
     ['kick', 'transfer', 'close', 'block'].includes(k) &&
@@ -1655,7 +1924,9 @@ async function sync() {
   const ver = rev
   polling = true
   try {
-    const d = await api(r ? 'room' : 'home', r ? { code: r.code } : {})
+    const d = r?.watching
+      ? await api('watch', { key: r.code, table: r.event?.table || 1 })
+      : await api(r ? 'room' : 'home', r ? { code: r.code } : {})
     if (busy || ver !== rev) {
       queued = true
       return

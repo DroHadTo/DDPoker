@@ -10,7 +10,9 @@ Tournament check-ins record player IDs and timestamps for host succession. The s
 
 Sessions use random cookies with a 30-day lifetime. Players can revoke other sessions in Profile. Signing out does not erase the account. Passwords, recovery keys and session identifiers have separate verifiers. Generate a one-time recovery key under Profile and keep it offline. Recovery invalidates other sessions. Do not post credentials, player data or recovery keys in GitHub issues. Use private vulnerability reporting when available.
 
-A voluntary reveal is visible in the table and its replay. Folded and mucked cards remain private to their owner in player views. Account deletion removes the private results and public leaderboard entry. Past hands can retain usernames and server-side hand records.
+All live tables, including private and password-protected games, can be watched by signed-in accounts. The watch feed contains table usernames, chip counts, bets, game status, community cards and hands shown at the table. It uses separate watch identifiers and seat labels. Private room names, invitation codes, passwords, account IDs, profile photos, chat, unseen cards, the deck and personal hand labels are excluded. The feed does not grant membership. A viewer may record what is shown.
+
+A voluntary reveal is visible in the table, live feed and table replay. Folded and mucked cards remain private to their owner in player views. Account deletion removes the private results and public leaderboard entry. Past hands can retain usernames and server-side hand records.
 
 The service stores messages, hand histories and reports for play and moderation. They are accessible to the operator. No end-to-end encryption is provided for chat. Optional WebRTC calls may disclose your network address to participants. Do not join calls with people you do not trust.
 
