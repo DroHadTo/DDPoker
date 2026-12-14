@@ -1,0 +1,11 @@
+# Security and privacy
+
+Keep all player databases, browser data, secrets, logs, operator settings and test output outside source control. Deploy static files only from the published asset list. Never give a browser the full server state. Only the server evaluates hands, grants seats and enforces turns.
+
+Table members see usernames, stacks, actions, shared chat and showdown cards. Account bios, personal notes and unrevealed cards are excluded from other players' views. A profile photo, online status and ranking are opt-in. The default avatar is Gary. Use a password and host approval for private games. A room link is an invitation. Do not publish it.
+
+Sessions use random, expiring cookies. Passwords, recovery keys and session identifiers have separate verifiers. Generate a one-time recovery key under Profile and keep it offline. Recovery invalidates other sessions. Do not post credentials, player data or recovery keys in GitHub issues. Use private vulnerability reporting when available.
+
+The service stores messages, hand histories and reports for play and moderation. They are accessible to the operator. No end-to-end encryption is provided for chat. Optional WebRTC calls may disclose your network address to participants. Do not join calls with people you do not trust.
+
+Operators should restrict database access, monitor free quotas, back up and test restores privately, review retained data, handle deletion requests and appoint moderators by verified player ID only. No account name or first user grants operator privileges. The hosting provider may process IP addresses and operational metadata.

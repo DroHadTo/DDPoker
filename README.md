@@ -1,0 +1,45 @@
+# DDPoker
+
+A free multiplayer poker lounge for play chips. Chips have no cash value. There are no purchases, subscriptions or upgrades.
+
+[Play DDPoker](https://ddpoker.drohadto-hosting.workers.dev/) · [Privacy and security](SECURITY.md) · [Rights and attribution](NOTICE.md)
+
+The code is publicly visible for inspection. All rights to original code, brand and artwork are reserved. No reuse license is granted.
+
+## Tournaments
+
+Choose **Tournaments → New tournament**. Select the maximum number of players and seats per table. Multi-table events support up to 100 players and 3–10 seats per table. A two-seat heads-up freezeout is also available through Create Table with a two-player field. Invite players and resolve requests, then choose **Start tournament**.
+
+Seats are shuffled at the first deal. All tables play one hand each per round. At the end of each round, the server combines tables whenever the remaining players fit and balances table sizes to within one player. Chips and time banks travel with the player. Use the trophy to see standings, moves and results. Entries lock at the start. A disconnected player's clock continues and the server checks or folds on timeout. A player can rejoin through the same invitation or My Tables.
+
+Monthly UTC standings count public freezeouts with at least four players and no bots. One point per opponent outlasted and five bonus points for first place. Listing your rank is optional. Rankings are for entertainment, with no prizes.
+
+## Local play on Windows
+
+1. Extract the ZIP to a folder you can write to. Keep the entire DDPoker folder together.
+2. With Node.js 24 or newer installed, double-click **Start DDPoker.cmd**. No package installation is required. If the local server is already running, skip this step.
+3. Open [DDPoker on this computer](http://127.0.0.1:4173). Keep the server window open while you play. Press Ctrl+C in that window to stop a manually launched server.
+4. Choose **Create account**. Pick a username and a password you do not use elsewhere. Gary appears automatically if you skip the photo. You can change your picture and bio in your profile. Leave all seats before changing your username.
+5. Try **Practice with bots** in the empty public lobby. To set your own rules, choose **Create table**, add at least one opponent with **Add bot**, then select **Start game**.
+
+For a second human player, use a different browser or a private window on the same computer. Open the table invitation in that window and create a separate account. If host approval is enabled, accept the request in the host window.
+
+## Host a game
+
+- Start with six seats, 5/10 blinds and 1,000 chips. Choose a private table to share by invitation, or list it in the local public lobby. A table password and host approval are optional.
+- Choose No-Limit Texas Hold’em, Pot-Limit Omaha or Omaha Hi-Lo. Omaha requires exactly two hole cards and three board cards. The low hand in Hi-Lo needs five distinct ranks of eight or lower, with aces low.
+- Set the action timer and time bank. Optional settings include antes, straddles, bomb pots, double boards and running it twice. For a single-table freezeout, set the blind level duration.
+- Use the host controls between hands to manage players, transfer hosting or close the table. Review the ledger and export it as CSV. Hand history lets you step through past hands.
+- Chat is available at the table. Voice and camera are optional and require browser permission. Direct peer connections can fail across different networks. There is no relay service.
+
+## Local data and testing
+
+The local launcher binds to 127.0.0.1. Only this computer can open it, including tables marked public. A link containing that address will not reach the game from another phone or computer.
+
+The server stores accounts, sessions, game state, messages, reports and hands in the **data** folder beside server.js. Keep that folder private. Stop the server before backing up the entire folder. The ZIP contains no player data. Create a recovery key in Profile and save it privately. Using it resets your password and signs out every device.
+
+To run from a terminal in this folder, use `node server.js`. Run `npm test` (or `npm.cmd test` in PowerShell) for the engine and multiplayer session tests. The tests use temporary storage.
+
+The edge build uses a Cloudflare Worker and a SQLite-backed Durable Object scoped to the DDPoker community. The worker serves a fixed list of public assets pinned to the deployed Git revision. Public and local accounts are independent. The hosted version depends on provider quotas and network availability. For a free service, avoid any paid plan or usage upgrades.
+
+The visual theme uses the supplied Doginal Dogs art and Gary avatar. Bundled Lucide icon licensing is in LUCIDE-LICENSE.txt.
