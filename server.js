@@ -69,7 +69,8 @@ const cache = new Map()
 const server = createServer(async (req, res) => {
   for (const [k, v] of Object.entries(headers)) res.setHeader(k, v)
   try {
-    const path = req.url.split('?')[0]
+    const rawPath = req.url.split('?')[0]
+    const path = rawPath.replace(/^\/games\/DDPoker(?=\/|$)/, '') || '/'
     if (req.method === 'GET') {
       if (path === '/stream' && session(req).u) {
         res.writeHead(200, {

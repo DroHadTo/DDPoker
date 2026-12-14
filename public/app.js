@@ -1,5 +1,7 @@
 import { connected, stop, joinCall, toggleMedia } from './call.js'
 import icons from './icons.js'
+const mount = location.pathname.startsWith('/games/DDPoker') ? '/games/DDPoker' : ''
+const entry = mount || '/'
 const $ = (s) => document.querySelector(s)
 const app = $('#app'),
   modal = $('dialog')
@@ -44,7 +46,7 @@ const mark = () => sprite(30, 1891, 65, 58, 'mark', 'Doginal Dogs')
 const avatar = (p) =>
   p.bot
     ? `<span class="avatar bot">${icon('Dices')}</span>`
-    : `<img alt="${p.pic ? esc(p.name) : 'Gary'}" class="avatar" src="${p.pic ? '/pic/' + p.id + '?v=' + p.pic : '/art/gary.gif'}">`
+    : `<img alt="${p.pic ? esc(p.name) : 'Gary'}" class="avatar" src="${p.pic ? mount + '/pic/' + p.id + '?v=' + p.pic : mount + '/art/gary.gif'}">`
 const btn = (action, label = '', ic = '', cls = '', title = '') =>
   `<button type="button" data-do="${esc(action)}" class="${cls}" ${title ? 'title="' + esc(title) + '" aria-label="' + esc(title) + '"' : ''}>${ic ? icon(ic) : ''}${label}</button>`
 const submit = (s, k = '', cls = 'green wide') =>
@@ -123,7 +125,7 @@ function popup(title, body, key = '') {
   modal.showModal()
 }
 async function api(op, params = {}) {
-  const response = await fetch('/api', {
+  const response = await fetch(mount + '/api', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ ...params, op }),
@@ -154,7 +156,7 @@ function clearPrivate() {
   page = 'Lobby'
   app.replaceChildren()
 }
-const changes = typeof BroadcastChannel === 'function' ? new BroadcastChannel('dd-auth') : null
+const changes = typeof BroadcastChannel === 'function' ? new BroadcastChannel('ddpoker-auth') : null
 if (changes)
   changes.onmessage = () => {
     rev++
@@ -170,7 +172,7 @@ function home(data) {
     stream?.close()
     stream = null
   } else if (!stream && location.protocol === 'https:') {
-    const ws = (stream = new WebSocket('wss://' + location.host + '/stream'))
+    const ws = (stream = new WebSocket('wss://' + location.host + mount + '/stream'))
     ws.onopen = () => {
       ws.send(route() || '')
       sync()
@@ -185,7 +187,7 @@ function home(data) {
       }
     }
   } else if (!stream && window.EventSource) {
-    stream = new EventSource('/stream')
+    stream = new EventSource(mount + '/stream')
     stream.onmessage = (ev) => {
       if (!r || ev.data === 'update' || ev.data === r.code) setTimeout(sync, 65)
     }
@@ -367,7 +369,35 @@ function pos(i, n, preview = false) {
                 [2, 62],
                 [2, 86],
               ][i]
-  return `--x:${100 - wide[0]}%;--y:${wide[1]}%;--mx:${100 - mobile[0]}%;--my:${mobile[1]}%`
+  // Arrange the side seats in pairs on short landscape screens. Rotate with the viewer.
+  const short =
+    n === 10
+      ? [
+          [50, 99],
+          [79, 95],
+          [99, 78],
+          [99, 22],
+          [79, 5],
+          [50, 1],
+          [21, 5],
+          [1, 22],
+          [1, 78],
+          [21, 95],
+        ][i]
+      : n === 9
+        ? [
+            [50, 99],
+            [78, 95],
+            [99, 78],
+            [99, 22],
+            [67, 3],
+            [33, 3],
+            [1, 22],
+            [1, 78],
+            [22, 95],
+          ][i]
+        : wide
+  return `--x:${100 - wide[0]}%;--y:${wide[1]}%;--mx:${100 - mobile[0]}%;--my:${mobile[1]}%;--sx:${100 - short[0]}%;--sy:${short[1]}%`
 }
 function preview() {
   const n = +$('#size').value,
@@ -521,6 +551,7 @@ function controls() {
         'green',
       )
   }
+  if (r.event?.eliminated) content += '<small class="watching">Eliminated · Spectating</small>'
   if (playing) {
     if (h.vote) {
       content = h.vote.includes(u.id)
@@ -537,7 +568,7 @@ function controls() {
   } else {
     if (r.event) {
       content += r.event.eliminated
-        ? 'Eliminated'
+        ? ''
         : r.event.waiting
           ? 'Waiting for other tables'
           : r.event.merge
@@ -557,6 +588,10 @@ function controls() {
       content += btn('rabbit', 'Rabbit', '', 'flat')
     if (r.nextAt) content += '<b id="clock"></b>'
   }
+  if (r.event && !playing && r.paused && r.hosting?.staff)
+    content += btn('pause', 'Resume', 'Play', 'green')
+  if (r.event?.eliminated && host && !r.champion)
+    content += btn('hosts', 'Manage hosts', 'UsersRound', 'outline')
   return `${playing && p && !p.fold ? '<div class="pocket">' + cards(p.cards) + '</div>' : ''}<div class="buttons">${content}</div>`
 }
 let lastHand = '',
@@ -571,16 +606,14 @@ function animateTable(h) {
     !matchMedia('(prefers-reduced-motion: reduce)').matches
   ) {
     const anim = (s, frames, duration = 350) =>
-      document
-        .querySelectorAll(s)
-        .forEach((node, i) =>
-          node.animate(frames, {
-            duration,
-            delay: i * 43,
-            fill: 'backwards',
-            easing: 'cubic-bezier(.15,.7,.25,1)',
-          }),
-        )
+      document.querySelectorAll(s).forEach((node, i) =>
+        node.animate(frames, {
+          duration,
+          delay: i * 43,
+          fill: 'backwards',
+          easing: 'cubic-bezier(.15,.7,.25,1)',
+        }),
+      )
     if (key !== lastHand)
       anim('.game .card', [
         { opacity: 0, transform: 'translateY(-38px) rotate(-12deg)' },
@@ -608,6 +641,73 @@ function animateTable(h) {
   lastPot = h.pot
   lastDone = h.done
 }
+let lastOffice = ''
+function hostSummary() {
+  const e = r.hosting
+  if (!e) return ''
+  const partners = e.people.filter((p) => e.coHosts.includes(p.id))
+  const labels = partners.map((p) => (p.id === u.id ? 'You' : esc(p.name))).join(', ')
+  const isHost = r.host === u.id
+  const warning = e.takeoverAt ? '<small class="handoff" aria-live="polite"></small>' : ''
+  return `<section class="hostSummary"><div class="hostTop"><div><small class="gold">Tournament host</small><strong>${esc(r.owner)}${isHost ? ' (you)' : ''}</strong></div>
+  ${isHost && !r.champion ? btn('hosts', 'Manage hosts', 'UsersRound', 'outline') : ''}</div>
+  ${labels ? '<small>Co-hosts · ' + labels + '</small>' : ''}${warning}
+  ${e.change ? '<small class="roleNews">' + esc(e.change.message) + '</small>' : ''}</section>`
+}
+function updateHandoff() {
+  if (!r?.hosting?.takeoverAt) return
+  const left = Math.max(0, Math.ceil((r.hosting.takeoverAt - Date.now() - skew) / 1000))
+  document.querySelectorAll('.handoff').forEach((el) => {
+    el.textContent = left
+      ? 'Waiting for host · Handoff in ' + left + 's'
+      : 'Waiting for an eligible player to reconnect'
+  })
+}
+function hostPanel() {
+  if (!r.hosting || r.host !== u.id || r.champion) {
+    modal.close()
+    return
+  }
+  const e = r.hosting
+  const candidates = e.people.filter((p) => p.id !== u.id)
+  const rows = candidates
+    .map((p) => {
+      const table = r.event.entries.find((x) => x.id === p.id)?.table
+      const out = r.event.places.some((x) => x.id === p.id)
+      const label = [
+        e.coHosts.includes(p.id) ? 'Co-host' : 'Player',
+        out ? 'Eliminated' : table ? 'Table ' + table : 'Registered',
+      ].join(' · ')
+      return `<div class="hostCandidate"><div><strong>${esc(p.name)}</strong><small>${label}</small></div>${btn('role:' + p.id, 'Manage', '', 'outline')}</div>`
+    })
+    .join('')
+  popup(
+    'Manage hosts',
+    `<p class="hostHelp">Co-hosts can review entries, start the tournament, pause and resume. Only the host can change roles.</p>
+ <div class="succession">After 90 seconds without a host check-in, a connected co-host takes over. Otherwise, the longest-connected active player takes over. Keep this game open in the foreground.</div>
+ <div class="hostList">${rows || empty('Invite a player to your tournament to assign a role.')}</div>`,
+    'hosts',
+  )
+}
+function rolePanel(id) {
+  const e = r.hosting,
+    p = e?.people.find((x) => x.id === id)
+  if (!p || r.host !== u.id || r.champion) {
+    modal.close()
+    return
+  }
+  const co = e.coHosts.includes(id)
+  popup(
+    'Tournament role',
+    `<div class="hostIdentity"><strong>${esc(p.name)}</strong><small>${co ? 'Co-host' : 'Player'} · ${esc(r.cfg.name)}</small></div>
+ <p>${co ? 'Removing this role leaves their seat and chips unchanged.' : 'A co-host can approve entries, start play, pause and resume.'}</p>
+ ${btn((co ? 'uncohost:' : 'cohost:') + id, co ? 'Remove co-host' : 'Make co-host', 'UsersRound', 'outline wide')}
+ <p>Transferring ownership gives this player full host controls. You keep your current seat or spectator view.</p>
+ ${btn('transfer:' + id, 'Transfer host', 'UserPlus', 'green wide')}${btn('hosts', 'Back to hosts', 'ArrowLeft', 'flat gold wide')}`,
+    'role',
+  )
+  modal.dataset.player = id
+}
 function standings() {
   const e = r.event
   if (!e) return ''
@@ -623,7 +723,8 @@ function registration() {
   return `<section class="signup"><div class="panel"><div class="eyebrow">FREEZEOUT</div><h2>${esc(r.cfg.name)}</h2>
  <p>${r.cfg.size} seats per table · ${fmt(r.cfg.stack)} starting chips</p>
  <p>Seats are drawn at the start. Tables balance between rounds and merge automatically.</p>
- <div class="buttons">${host ? btn('deal', 'Start tournament', 'Play', 'green') + (r.seats.length < e.capacity ? btn('bot', 'Add bot', 'Dices', 'outline') : '') : ''}
+ ${hostSummary()}
+ <div class="buttons">${r.hosting?.staff ? btn('deal', 'Start tournament', 'Play', 'green') + (host && r.seats.length < e.capacity ? btn('bot', 'Add bot', 'Dices', 'outline') : '') : ''}
  ${me ? btn('leave', 'Withdraw', '', 'outline') : btn('select', 'Register', 'Plus', 'green')}${btn('invite', 'Invite', 'UserPlus', 'outline')}</div>
  ${r.pending.length ? btn('manage', 'Requests · ' + r.pending.length, 'Bell', 'outline wide') : ''}
  ${standings()}</div></section>`
@@ -655,10 +756,14 @@ function table() {
   const c = r.cfg,
     h = r.hand
   if (connected() && !r.seats.some((s) => s.id === u.id)) stop()
+  const changed = r.hosting?.change
+  const announce =
+    changed && lastOffice.startsWith(r.code + '-') && lastOffice !== r.code + '-' + changed.version
+  lastOffice = r.code + '-' + (changed?.version || 0)
   const myTurn = h && !h.done && !h.vote && h.players[h.actor].id === u.id ? h.number + '-' + h.turn : ''
   if (myTurn && myTurn !== lastTurn) ping()
   lastTurn = myTurn
-  const details = `<small>${r.event?.tables ? 'T' + r.event.table + ' · ' : ''}${game(c.game)} · ${h?.sb || c.sb}/${h?.bb || c.bb} ${c.tourney ? '· Level ' + ((h?.level || 0) + 1) : ''} ${r.paused ? '· Paused after hand' : ''}</small>`
+  const details = `<small>${r.hosting?.takeoverAt ? 'Host away · ' : ''}${r.event?.tables ? 'T' + r.event.table + ' · ' : ''}${game(c.game)} · ${h?.sb || c.sb}/${h?.bb || c.bb} ${c.tourney ? '· Level ' + ((h?.level || 0) + 1) : ''} ${r.paused ? '· Paused after hand' : ''}</small>`
   app.innerHTML = `<main class="game"><div class="roomhead">${btn('go:Lobby', '', 'ArrowLeft', 'flat', 'Lobby')}<div><h2>${esc(c.name)}</h2>${details}</div>
  <div class="tools">${r.hasAccess ? (c.tourney ? btn('standings', '', 'Trophy', 'flat', 'Standings') : btn('call', '', 'Phone', 'flat', 'Voice and video') + btn('invite', '', 'UserPlus', 'flat', 'Invite friends')) + btn('chat', '', 'MessagesSquare', 'flat', 'Table chat') + btn('log', '', 'History', 'flat', 'Log and ledger') + btn('manage', r.pending.length ? String(r.pending.length) : '', 'Settings', 'outline', 'Table options') : ''}</div></div>
  ${
@@ -678,8 +783,13 @@ function table() {
     if (modal.dataset.key === 'raise' && modal.dataset.turn !== myTurn) modal.close()
     if (modal.dataset.key === 'chat') chatFeed()
     if (modal.dataset.key === 'standings') modal.querySelector('.standings').outerHTML = standings()
+    const scroll = modal.scrollTop
     if (modal.dataset.key === 'manage' && !modal.querySelector('input:focus')) manage()
+    if (modal.dataset.key === 'hosts') hostPanel()
+    if (modal.dataset.key === 'role') rolePanel(modal.dataset.player)
+    modal.scrollTop = scroll
   }
+  if (announce) toast(changed.message)
   animateTable(h)
   updateClock()
 }
@@ -700,21 +810,23 @@ function joinForm(preferred) {
 function manage() {
   const me = r.seats.find((x) => x.id === u.id),
     host = r.host === u.id,
-    playing = r.hand && !r.hand.done
+    playing = r.hand && !r.hand.done,
+    staff = host || r.hosting?.staff
   popup(
     'Table options',
     `<p>${esc(r.cfg.name)} · ${r.cfg.public ? 'Public' : 'Private'} · ${r.cfg.clock ? r.cfg.clock + 's turns' : 'No timer'}</p>${rules()}
+ ${hostSummary()}
  ${r.pending
    .map(
      (
        q,
      ) => `<div class="row">${esc(q.name)} · ${fmt(q.stack)} ${q.pos < 0 ? 'waiting' : 'seat ' + (q.pos + 1)}
- ${host ? btn('approve:' + q.id, 'Accept', '', 'green') + btn('deny:' + q.id, '', 'X', 'flat', 'Decline') : btn('cancel', 'Cancel', '', 'outline')}</div>`,
+ ${staff ? btn('approve:' + q.id, 'Accept', '', 'green') + btn('deny:' + q.id, '', 'X', 'flat', 'Decline') : btn('cancel', 'Cancel', '', 'outline')}</div>`,
    )
    .join('')}
- ${host ? `<div class="buttons">${!r.champion && (!r.event || r.started) ? btn('pause', r.paused ? 'Resume' : 'Pause after hand', r.paused ? 'Play' : 'Pause', 'outline') : ''}${!r.cfg.tourney && !playing ? btn('configure', 'Rules', 'Settings', 'outline') : ''}${!playing && (!r.event || !r.started || r.champion) ? btn('close', 'End table', '', 'danger') : ''}</div>` : ''}
+ ${staff ? `<div class="buttons">${!r.champion && (!r.event || r.started) ? btn('pause', r.paused ? 'Resume' : 'Pause after hand', r.paused ? 'Play' : 'Pause', 'outline') : ''}${!r.cfg.tourney && !playing ? btn('configure', 'Rules', 'Settings', 'outline') : ''}${host && !playing && (!r.event || !r.started || r.champion) ? btn('close', 'End table', '', 'danger') : ''}</div>` : ''}
  ${me && (!r.event || !r.started) ? `<div class="buttons">${!r.cfg.tourney ? btn('away', me.away ? 'Return' : 'Sit out', '', 'outline') : ''}${btn('leave', me.exit ? 'Stay seated' : playing ? 'Leave after hand' : 'Leave seat', '', 'outline')}</div>` : ''}
- ${r.seats.map((p) => `<div class="friend">${avatar(p)}<strong>${esc(p.name)} ${p.request ? '· refill requested' : ''}</strong>${host && (!r.event || !r.started) ? btn('editSeat:' + p.id, 'Manage', '', 'flat') : ''}</div>`).join('')}`,
+ ${r.seats.map((p) => `<div class="friend">${avatar(p)}<strong>${esc(p.name)} ${p.request ? '· refill requested' : ''}</strong>${host && (!r.event || (p.id !== u.id && !r.started)) ? btn('editSeat:' + p.id, 'Manage', '', 'flat') : ''}</div>`).join('')}`,
     'manage',
   )
 }
@@ -752,6 +864,7 @@ function replayFrame() {
   )
 }
 function updateClock() {
+  updateHandoff()
   const el = $('#clock')
   if (!el || !r) return
   const time = r.hand?.deadline || r.nextAt
@@ -779,7 +892,7 @@ async function refresh() {
       return
     } catch (e) {
       toast(e.message)
-      window.history.replaceState(null, '', '/')
+      window.history.replaceState(null, '', entry)
     }
   }
   if (page === 'Table' || page === 'Create Table') page = 'Lobby'
@@ -793,14 +906,14 @@ async function go(s) {
   rev++
   r = null
   page = s
-  window.history.replaceState(null, '', '/')
+  window.history.replaceState(null, '', entry)
   if (['Hand History', 'Replays'].includes(page)) historyRows = await api('history')
   await refresh()
   scrollTo(0, 0)
 }
 function openRoom(code) {
   modal.close()
-  if (route() !== code) window.history.pushState(null, '', '/#t/' + code)
+  if (route() !== code) window.history.pushState(null, '', entry + '#t/' + code)
   return refresh()
 }
 window.onpopstate = () => {
@@ -860,6 +973,19 @@ function fillDm(id) {
 async function click(action) {
   const [k, x] = action.split(':'),
     h = r?.hand
+  if (k === 'hosts') return hostPanel()
+  if (k === 'role') return rolePanel(x)
+  if (k === 'pause') return send('pause', { paused: !r.paused })
+  if (k === 'cohost' || k === 'uncohost' || (k === 'transfer' && r?.event)) {
+    const p = r.hosting.people.find((p) => p.id === x)
+    if (!p) return toast('Player unavailable.')
+    if (k === 'transfer' && !confirm('Transfer host to ' + p.name + '? You will give up host controls.'))
+      return
+    if (k === 'uncohost' && !confirm('Remove ' + p.name + ' as co-host?')) return
+    await send(k, { id: x })
+    if (k !== 'transfer') hostPanel()
+    return
+  }
   if (k === 'standings')
     return popup(r.champion ? 'Final results' : 'Standings', standings(), 'standings')
   if (k === 'privacy') return privacy()
@@ -954,7 +1080,7 @@ async function click(action) {
   }
   if (k === 'gary') {
     pic = null
-    $('.photo img').src = '/art/gary.gif'
+    $('.photo img').src = mount + '/art/gary.gif'
     $('#file').value = ''
     return
   }
@@ -1055,7 +1181,7 @@ async function click(action) {
   if (k === 'invite' && !x)
     return popup(
       'Invite friends',
-      `<small>Room code</small><h2>${r.code}</h2><input readonly value="${location.origin}/#t/${r.code}">${btn('copy', 'Copy invite link', 'Copy', 'green wide')}
+      `<small>Room code</small><h2>${r.code}</h2><input readonly value="${location.origin}${entry}#t/${r.code}">${btn('copy', 'Copy invite link', 'Copy', 'green wide')}
  ${u.friends.map((p) => `<div class="row">${esc(p.name)}${btn('invite:' + p.id, 'Invite', '', 'outline')}</div>`).join('')}`,
     )
   if (k === 'copy') {
@@ -1096,7 +1222,7 @@ async function click(action) {
     const p = r.seats.find((xp) => xp.id === x)
     return popup(
       esc(p.name),
-      `${!r.cfg.tourney ? '<form id="stack">' + input('id', '', x, '', 'hidden') + num('amount', 'Free chips', p.request ? r.cfg.stack : p.stack) + submit('Update stack') + '</form>' : ''}<div class="buttons">${!p.bot ? btn('transfer:' + x, 'Make host', '', 'outline') : ''}${btn('kick:' + x, 'Remove', '', 'danger')}</div>`,
+      `${!r.cfg.tourney ? '<form id="stack">' + input('id', '', x, '', 'hidden') + num('amount', 'Free chips', p.request ? r.cfg.stack : p.stack) + submit('Update stack') + '</form>' : ''}<div class="buttons">${!p.bot ? (r.event ? btn('role:' + x, 'Host roles', '', 'outline') : btn('transfer:' + x, 'Make host', '', 'outline')) : ''}${btn('kick:' + x, 'Remove', '', 'danger')}</div>`,
     )
   }
   if (k === 'configure')
@@ -1232,7 +1358,7 @@ document.addEventListener('submit', (e) => {
       await api(k, a)
       clearPrivate()
       changes?.postMessage('changed')
-      window.history.replaceState(null, '', '/')
+      window.history.replaceState(null, '', entry)
       return auth()
     }
     if (k === 'newKey') {

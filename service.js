@@ -11,6 +11,7 @@ import {
   settleRound,
   eventView,
 } from './tournament.js'
+import { hosting, isStaff } from './hosting.js'
 import { allow, cleanJpeg } from './privacy.js'
 
 export const schema = `CREATE TABLE IF NOT EXISTS store(k TEXT PRIMARY KEY, value TEXT);
@@ -20,7 +21,8 @@ CREATE TABLE IF NOT EXISTS hands(room TEXT, num INTEGER, data TEXT, PRIMARY KEY(
 CREATE TABLE IF NOT EXISTS history(id TEXT, room TEXT, num INTEGER, row TEXT, PRIMARY KEY(id,room,num));
 CREATE INDEX IF NOT EXISTS user_hands ON history(id);
 CREATE TABLE IF NOT EXISTS entities(kind TEXT, id TEXT, body TEXT, PRIMARY KEY(kind,id));
-CREATE TABLE IF NOT EXISTS keys(id TEXT PRIMARY KEY, hash TEXT);`
+CREATE TABLE IF NOT EXISTS keys(id TEXT PRIMARY KEY, hash TEXT);
+CREATE TABLE IF NOT EXISTS attendance(room TEXT, player TEXT, joined INTEGER, seen INTEGER, PRIMARY KEY(room,player));`
 
 export function buildService(db, pass, signal, secure = false, moderatorId = '') {
   const get = (sql, ...a) => db.prepare(sql).get(...a)
@@ -32,7 +34,10 @@ export function buildService(db, pass, signal, secure = false, moderatorId = '')
       if (kind === 'reports') data.reports = JSON.parse(body)
       else data[kind][id] = JSON.parse(body)
     }
-    for (const r of Object.values(data.rooms)) if (r.tables) r.seats = r.tables.flatMap((t) => t.seats)
+    for (const r of Object.values(data.rooms)) {
+      if (r.tables) r.seats = r.tables.flatMap((t) => t.seats)
+      if (r.cfg.tourney) r.hostSince ||= Date.now()
+    }
     return data
   }
   let state = read()
@@ -97,6 +102,7 @@ export function buildService(db, pass, signal, secure = false, moderatorId = '')
     u.alerts.unshift({ message, code, at: Date.now() })
     u.alerts.length = Math.min(30, u.alerts.length)
   }
+  const roles = hosting(db, () => state.users, notify)
   function cfg(a) {
     const c = { name: text(a.name, 30, 1), game: a.game }
     check(['nlh', 'plo', 'hilo'].includes(a.game), 'Select a game.')
@@ -184,6 +190,7 @@ export function buildService(db, pass, signal, secure = false, moderatorId = '')
     )
     r.ledger[p.id].out += p.stack
     r.seats = r.seats.filter((x) => x !== p)
+    roles.drop(r, p.id)
     if (calls.has(r.code)) calls.get(r.code).delete(p.id)
     if (r.host !== p.id) r.access = r.access.filter((x) => x !== p.id)
     if (!r.cfg.approval && r.pending.length && !r.cfg.tourney) {
@@ -220,7 +227,7 @@ export function buildService(db, pass, signal, secure = false, moderatorId = '')
       nextAt: r.nextAt,
       hasAccess: full,
       pending: r.pending
-        .filter((p) => r.host === id || p.id === id)
+        .filter((p) => isStaff(r, id) || p.id === id)
         .map((p) => ({ ...p, ...player(p.id) })),
       seats: (full ? t.seats : r.seats).map((p) =>
         full
@@ -231,6 +238,7 @@ export function buildService(db, pass, signal, secure = false, moderatorId = '')
     if (!full) return base
     return {
       ...base,
+      hosting: roles.view(r, id),
       hand: view(t.hand, id),
       event: r.cfg.tourney ? eventView(r, id) : undefined,
       chat: (t.chat || []).filter((m) => !u.blocked.includes(m.from)),
@@ -320,7 +328,7 @@ export function buildService(db, pass, signal, secure = false, moderatorId = '')
     if (r.champion) r.nextAt = 0
   }
   function session(req) {
-    const prefix = secure ? '__Host-ddsession=' : 'ddsession='
+    const prefix = req.scoped ? '__Secure-ddpoker=' : secure ? '__Host-ddsession=' : 'ddsession='
     const token = (req.headers.cookie || '')
       .split(';')
       .map((c) => c.trim())
@@ -426,10 +434,11 @@ export function buildService(db, pass, signal, secure = false, moderatorId = '')
       run('INSERT INTO sessions VALUES(?,?,?)', sha(token), who.id, Date.now() + 2592000000)
       res.setHeader(
         'Set-Cookie',
-        (secure ? '__Host-' : '') +
-          'ddsession=' +
+        (req.scoped ? '__Secure-ddpoker=' : secure ? '__Host-ddsession=' : 'ddsession=') +
           token +
-          '; HttpOnly; SameSite=Lax; Path=/; Max-Age=2592000' +
+          '; HttpOnly; SameSite=Lax; Path=' +
+          (req.scoped ? '/games/DDPoker' : '/') +
+          '; Max-Age=2592000' +
           (secure ? '; Secure' : ''),
       )
       online.set(who.id, Date.now())
@@ -470,11 +479,15 @@ export function buildService(db, pass, signal, secure = false, moderatorId = '')
       for (const group of calls.values()) if (group.get(id)?.sid === sid) group.delete(id)
       res.setHeader(
         'Set-Cookie',
-        (secure ? '__Host-' : '') +
-          'ddsession=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0' +
+        (req.scoped
+          ? '__Secure-ddpoker=; Path=/games/DDPoker'
+          : (secure ? '__Host-' : '') + 'ddsession=; Path=/') +
+          '; HttpOnly; SameSite=Lax; Max-Age=0' +
           (secure ? '; Secure' : ''),
       )
       run('DELETE FROM sessions WHERE token=?', sid)
+      if (!get('SELECT id FROM sessions WHERE id=? AND expiry>? LIMIT 1', id, Date.now()))
+        roles.signedOut(id)
       online.delete(id)
       return { me: null }
     }
@@ -592,6 +605,7 @@ export function buildService(db, pass, signal, secure = false, moderatorId = '')
         v.inbox = v.inbox.filter((m) => m.from !== id && m.to !== id)
       }
       for (const r of Object.values(state.rooms)) {
+        roles.drop(r, id)
         r.pending = r.pending.filter((q) => q.id !== id)
         r.access = r.access.filter((x) => x !== id)
         for (const t of [r, ...(r.tables || [])]) t.chat = (t.chat || []).filter((m) => m.from !== id)
@@ -620,7 +634,10 @@ export function buildService(db, pass, signal, secure = false, moderatorId = '')
         target.suspended = true
         run('DELETE FROM sessions WHERE id=?', target.id)
         for (const r of Object.values(state.rooms)) {
-          if (r.host === target.id && !r.started) r.closed = true
+          if (r.host === target.id && !r.started) {
+            roles.finish(r)
+            r.closed = true
+          }
           r.chat = r.chat.filter((m) => m.from !== target.id)
           for (const t of r.tables || []) t.chat = (t.chat || []).filter((m) => m.from !== target.id)
         }
@@ -664,6 +681,7 @@ export function buildService(db, pass, signal, secure = false, moderatorId = '')
         cfg: c,
         club: a.club || '',
         host: id,
+        hostSince: Date.now(),
         access: [id],
         chat: [],
         seats: [],
@@ -675,6 +693,7 @@ export function buildService(db, pass, signal, secure = false, moderatorId = '')
       })
       if (a.password) r.lock = pass(text(a.password, 50, 4), code).toString('hex')
       seat(r, id, u.name, 0, c.stack)
+      roles.visit(r, id)
       return roomView(r, u)
     }
     check(typeof a.code === 'string', 'Invalid room.')
@@ -687,6 +706,8 @@ export function buildService(db, pass, signal, secure = false, moderatorId = '')
       cap = capacity(r)
     check(!r.club || state.clubs[r.club]?.people.includes(id), 'Join this club first.')
     const admin = () => check(host, 'Host only.')
+    const director = () => check(isStaff(r, id), 'Host only. A designated co-host can also do this.')
+    roles.visit(r, id)
     const target = () => {
       const p = r.seats.find((s) => s.id === a.id)
       check(p, 'Seat unavailable.')
@@ -729,9 +750,11 @@ export function buildService(db, pass, signal, secure = false, moderatorId = '')
       )
       if (pos === -1 || (!host && c.approval)) {
         r.pending.push({ id, pos, stack: a.stack })
-        notify(r.host, u.name + ' requested a seat at ' + c.name, r.code)
+        for (const staffId of [r.host, ...(r.coHosts || [])])
+          notify(staffId, u.name + ' requested a seat at ' + c.name, r.code)
       } else {
         seat(r, id, u.name, pos, a.stack)
+        roles.visit(r, id)
         if (!r.access.includes(id)) r.access.push(id)
       }
       return roomView(r, u)
@@ -745,7 +768,7 @@ export function buildService(db, pass, signal, secure = false, moderatorId = '')
       check(u.friends.includes(a.id), 'Friends only.')
       notify(a.id, u.name + ' invited you to ' + c.name, r.code)
     } else if (op === 'approve' || op === 'deny') {
-      admin()
+      director()
       const q = r.pending.find((p) => p.id === a.id)
       check(q, 'Request withdrawn.')
       if (op === 'approve') {
@@ -777,7 +800,7 @@ export function buildService(db, pass, signal, secure = false, moderatorId = '')
       check(!t.hand?.deadline || Date.now() < t.hand.deadline, 'Time expired.')
       act(t, id, a)
     } else if (op === 'deal') {
-      admin()
+      director()
       check(!r.champion, 'Tournament complete.')
       if (c.tourney) {
         startEvent(r)
@@ -790,7 +813,8 @@ export function buildService(db, pass, signal, secure = false, moderatorId = '')
       r.pauseAt = 0
       start(r)
     } else if (op === 'pause') {
-      admin()
+      director()
+      check(a.paused === undefined || a.paused === !r.paused, 'Pause state already changed.')
       check(!c.tourney || (r.started && !r.champion), 'Tournament is not running.')
       r.paused = !r.paused
       r.nextAt = r.paused ? 0 : r.nextAt
@@ -835,6 +859,8 @@ export function buildService(db, pass, signal, secure = false, moderatorId = '')
       p.request = false
       r.chat.push({ from: id, name: 'Host', msg: p.name + ' stack set to ' + p.stack })
       r.chat = r.chat.slice(-100)
+    } else if (op === 'cohost' || op === 'uncohost' || (op === 'transfer' && c.tourney)) {
+      roles.manage(r, id, a.id, op)
     } else if (op === 'kick' || op === 'transfer') {
       admin()
       check(!r.tables, 'Registration has closed.')
@@ -862,6 +888,7 @@ export function buildService(db, pass, signal, secure = false, moderatorId = '')
       admin()
       check(!live(r) && (!r.tables || r.champion), 'Finish play first.')
       for (const s of r.seats) r.ledger[s.id].out += s.stack
+      roles.finish(r)
       r.closed = true
       r.seats = []
       delete r.tables
@@ -874,7 +901,9 @@ export function buildService(db, pass, signal, secure = false, moderatorId = '')
     return roomView(r, u)
   }
   function complete(r) {
-    if (!settleRound(r) || !r.champion || !r.ranked) return
+    if (!settleRound(r) || !r.champion) return
+    roles.finish(r)
+    if (!r.ranked) return
     for (const { id, place } of r.places) {
       const p = state.users[id]
       if (!p) continue
@@ -897,6 +926,7 @@ export function buildService(db, pass, signal, secure = false, moderatorId = '')
     } catch (e) {
       cache.clear()
       state = read()
+      roles.load()
       throw e
     }
   }
@@ -911,7 +941,7 @@ export function buildService(db, pass, signal, secure = false, moderatorId = '')
     let next = Infinity
     for (const r of Object.values(state.rooms)) {
       if (r.closed || r.champion) continue
-      next = Math.min(next, r.nextAt || Infinity, ...activeTables(r).map(due))
+      next = Math.min(next, roles.due(r), r.nextAt || Infinity, ...activeTables(r).map(due))
     }
     return next
   }
@@ -919,6 +949,7 @@ export function buildService(db, pass, signal, secure = false, moderatorId = '')
     const now = Date.now()
     for (const r of Object.values(state.rooms)) {
       if (r.closed || r.champion) continue
+      if (roles.due(r, now) <= now) commit(() => roles.migrate(r, now))
       if (!live(r)) {
         if (r.nextAt && now >= r.nextAt)
           commit(() => {
@@ -1011,8 +1042,18 @@ export function buildService(db, pass, signal, secure = false, moderatorId = '')
       )
       req.confirmed = true
     }
+    // Resolve expired leases before authorizing actions from a returning host.
+    const targetRoom = typeof a.code === 'string' && own(state.rooms, a.code)
+    if (targetRoom && roles.due(targetRoom) <= Date.now()) commit(() => roles.migrate(targetRoom))
     const fn = () => handler(a, req, res)
-    if (readonly.includes(a.op)) return fn()
+    if (readonly.includes(a.op)) {
+      const result = fn()
+      if (a.op === 'room' && targetRoom && roles.due(targetRoom) <= Date.now()) {
+        commit(() => roles.migrate(targetRoom))
+        return fn()
+      }
+      return result
+    }
     return commit(fn, ['act', 'vote', 'chat', 'deal', 'pause'].includes(a.op) ? a.code : null)
   }
   function canSubscribe(sid, code) {

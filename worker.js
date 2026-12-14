@@ -117,7 +117,9 @@ export class Lounge extends DurableObject {
   }
   async fetch(request) {
     const url = new URL(request.url)
+    const scoped = url.hostname === 'ddcompanion.com'
     const req = {
+      scoped,
       headers: { cookie: request.headers.get('cookie') || '' },
       socket: { remoteAddress: request.headers.get('CF-Connecting-IP') || 'local' },
     }
@@ -161,6 +163,8 @@ export class Lounge extends DurableObject {
   }
 }
 
+const base = '/games/DDPoker'
+const canonical = 'https://ddcompanion.com' + base
 const assets = {
   '/': 'text/html; charset=utf-8',
   '/style.css': 'text/css',
@@ -200,7 +204,20 @@ export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url)
     if (url.protocol !== 'https:') return new Response('HTTPS required', { status: 400 })
-    if (request.method === 'GET' && Object.hasOwn(assets, url.pathname))
+    const site = url.hostname === 'ddcompanion.com' || url.hostname === 'www.ddcompanion.com'
+    if (site) {
+      if (url.pathname !== base && !url.pathname.startsWith(base + '/'))
+        return json({ error: 'Not found' }, 404)
+      if (url.hostname !== 'ddcompanion.com' || url.pathname === base + '/') {
+        const tail = url.pathname === base + '/' ? '' : url.pathname.slice(base.length)
+        return Response.redirect(canonical + tail + url.search, 307)
+      }
+      url.pathname = url.pathname.slice(base.length) || '/'
+    } else if (url.pathname === '/' && (request.method === 'GET' || request.method === 'HEAD')) {
+      // Browser redirects inherit the fragment, preserving old invitations.
+      return Response.redirect(canonical + url.search, 302)
+    }
+    if ((request.method === 'GET' || request.method === 'HEAD') && Object.hasOwn(assets, url.pathname))
       return asset(url.pathname, env, ctx).catch(() =>
         json({ error: 'Delivery unavailable. Retry in a moment.' }, 503),
       )
@@ -210,6 +227,14 @@ export default {
       if (request.headers.get('Origin') !== url.origin) return json({ error: 'Invalid origin.' }, 403)
     }
     const lounge = env.LOUNGE.getByName('community:' + env.COMMUNITY)
-    return lounge.fetch(request)
+    const inner = new Request(url, request)
+    // Never forward main-site or Studio cookies to the poker service.
+    const prefix = site ? '__Secure-ddpoker=' : '__Host-ddsession='
+    const cookie = (request.headers.get('cookie') || '')
+      .split(';')
+      .map((x) => x.trim())
+      .find((x) => x.startsWith(prefix))
+    inner.headers.set('Cookie', cookie || '')
+    return lounge.fetch(inner)
   },
 }

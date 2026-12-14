@@ -143,7 +143,7 @@ small {
 .sprite {
   display: inline-block;
   flex: none;
-  background-image: url(/art/lounge.png);
+  background-image: url(art/lounge.png);
   background-repeat: no-repeat;
   vertical-align: middle;
 }
@@ -301,8 +301,7 @@ footer {
   gap: clamp(24px, 3vw, 66px);
   border-bottom: 1px solid #967142;
   background-image:
-    linear-gradient(90deg, #090708 0%, #100605f7 22%, #130707ad 37%, transparent 58%),
-    url(/art/salon.png);
+    linear-gradient(90deg, #090708 0%, #100605f7 22%, #130707ad 37%, transparent 58%), url(art/salon.png);
   background-size:
     cover,
     auto 100%;
@@ -442,7 +441,7 @@ footer {
   justify-content: space-around;
   gap: 30px;
   padding: 28px 5vw;
-  background-image: linear-gradient(90deg, #0b060779, #06050822 45%, #080709b0), url(/art/salon.png);
+  background-image: linear-gradient(90deg, #0b060779, #06050822 45%, #080709b0), url(art/salon.png);
   background-size: cover;
   background-position: center;
 }
@@ -1147,7 +1146,7 @@ input[type='range'] {
       65% center;
     background-size: cover, cover;
     background-image:
-      linear-gradient(90deg, #0a0709fa 0%, #090508b0 38%, transparent 90%), url(/art/salon.png);
+      linear-gradient(90deg, #0a0709fa 0%, #090508b0 38%, transparent 90%), url(art/salon.png);
   }
   .cta button {
     padding-inline: 14px;
@@ -1282,7 +1281,7 @@ input[type='range'] {
     padding: 0 15px 25px;
     background-size: auto 42vh;
     background-position: center top;
-    background-image: linear-gradient(#070708c9 0%, transparent 52%, #090809 100%), url(/art/salon.png);
+    background-image: linear-gradient(#070708c9 0%, transparent 52%, #090809 100%), url(art/salon.png);
   }
   .intro {
     padding: 24px 0 12px;
@@ -1312,7 +1311,7 @@ input[type='range'] {
       center 57%;
     background-image:
       linear-gradient(#090809 0%, #090809e6 10%, #09080922 42%, transparent 70%, #090809 95%),
-      url(/art/salon.png);
+      url(art/salon.png);
     align-items: center;
     justify-content: space-between;
   }
@@ -1393,8 +1392,7 @@ input[type='range'] {
     background-position:
       center,
       130% center;
-    background-image:
-      linear-gradient(90deg, #080809 5%, #090809ab 55%, transparent), url(/art/salon.png);
+    background-image: linear-gradient(90deg, #080809 5%, #090809ab 55%, transparent), url(art/salon.png);
   }
   .heading h1 {
     font-size: clamp(38px, 10vw, 52px);
@@ -1868,7 +1866,7 @@ aside .nav:nth-of-type(6) {
   .hero {
     background-image:
       linear-gradient(90deg, #090708 0%, #100605ff 29%, #130707bd 37%, transparent 58%),
-      url(/art/salon.png);
+      url(art/salon.png);
     background-size:
       cover,
       70% 100%;
@@ -1913,14 +1911,14 @@ aside .nav:nth-of-type(6) {
         transparent 70%,
         #090809 94%
       ),
-      url(/art/salon.png);
+      url(art/salon.png);
     background-position:
       center,
       center 70%;
   }
   .auth {
     background-image:
-      linear-gradient(#070708ed, #07070899 26%, transparent 51%, #090809 100%), url(/art/salon.png);
+      linear-gradient(#070708ed, #07070899 26%, transparent 51%, #090809 100%), url(art/salon.png);
   }
   .arena:has(.board .cards) .felt b {
     font-size: 6cqw;
@@ -1993,7 +1991,7 @@ aside .nav:nth-of-type(6) {
   padding: clamp(12px, 4vw, 48px);
   background:
     linear-gradient(#09080877, #090909dd),
-    url(/art/salon.png) center/cover;
+    url(art/salon.png) center/cover;
 }
 .signup .panel {
   margin: auto;
@@ -2061,4 +2059,282 @@ dialog p,
 
 .status[hidden] {
   display: none;
+}
+
+.hostSummary {
+  border: 1px solid #a8874a80;
+  border-radius: 12px;
+  background: linear-gradient(115deg, #19362e, #101615);
+  margin: 16px 0;
+  padding: 14px 16px;
+  text-align: left;
+}
+.hostTop,
+.hostCandidate {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  justify-content: space-between;
+}
+.hostTop > div,
+.hostCandidate > div {
+  min-width: 0;
+}
+.hostTop strong,
+.hostCandidate strong,
+.hostIdentity strong {
+  display: block;
+  overflow-wrap: anywhere;
+  font-size: 18px;
+  color: var(--cream);
+  margin: 4px 0;
+}
+.hostTop button,
+.hostCandidate button {
+  flex: none;
+  min-height: 44px;
+}
+.hostSummary > small {
+  display: block;
+  margin-top: 8px;
+  overflow-wrap: anywhere;
+}
+.hostHelp,
+.hostCandidate small,
+.hostIdentity small,
+.hostSummary small {
+  line-height: 1.45;
+}
+.hostSummary .handoff,
+.watching {
+  color: #ffdc87;
+}
+.hostSummary .roleNews {
+  color: #8be4ba;
+}
+.succession {
+  padding: 12px 15px;
+  color: #cbeadb;
+  background: #0c2e26;
+  border-left: 3px solid #3bb98b;
+  font-size: 15px;
+  line-height: 1.5;
+  margin: 12px 0;
+}
+.hostCandidate {
+  border-top: 1px solid var(--line);
+  padding: 12px 0;
+  text-align: left;
+}
+.hostIdentity {
+  padding: 16px 0;
+  border-bottom: 1px solid var(--line);
+}
+.hostIdentity strong {
+  font-size: 22px;
+}
+dialog[data-key='role'] .wide {
+  min-height: 48px;
+}
+dialog[data-key='hosts'],
+dialog[data-key='manage'] {
+  overscroll-behavior: contain;
+}
+@media (max-width: 490px) {
+  dialog[data-key='hosts'],
+  dialog[data-key='manage'],
+  dialog[data-key='role'] {
+    padding: 17px;
+    max-height: 90dvh;
+  }
+  .hostTop {
+    align-items: stretch;
+    flex-wrap: wrap;
+  }
+  .hostTop button {
+    font-size: 15px;
+    padding: 9px 12px;
+  }
+  .hostTop strong,
+  .hostCandidate strong {
+    font-size: 16px;
+  }
+  .hostSummary {
+    padding: 12px;
+  }
+  .hostCandidate button {
+    padding-inline: 12px;
+  }
+  .hostCandidate small,
+  .hostSummary small {
+    font-size: 14px;
+  }
+  .tray .watching {
+    display: block;
+    width: 100%;
+    text-align: center;
+  }
+}
+
+/* Short landscape phones need the betting tray and the whole table on screen at once. */
+@media (orientation: landscape) and (min-width: 520px) and (max-height: 500px) {
+  .game,
+  .game:has(.pocket) {
+    min-height: 0;
+  }
+  .roomhead {
+    min-height: 46px;
+    padding: 2px 10px;
+    gap: 8px;
+  }
+  .roomhead h2 {
+    font:
+      600 16px 'Segoe UI',
+      sans-serif;
+  }
+  .roomhead small {
+    font-size: 12px;
+    white-space: nowrap;
+  }
+  .roomhead button,
+  .roomhead .tools button {
+    min-height: 40px;
+    padding: 4px 8px;
+  }
+  .roomhead .tools {
+    gap: 4px;
+  }
+  .arena {
+    width: min(78vw, 700px);
+    min-width: 0;
+    height: calc(100% - 86px);
+    aspect-ratio: auto;
+  }
+  .arena .felt {
+    border-radius: 30% / 50%;
+    border: 5px solid #221917;
+    outline: 2px solid #d19b43;
+    background: radial-gradient(ellipse, #117b65, #004336 79%);
+    box-shadow:
+      inset 0 0 0 2px #d5a453,
+      inset 0 0 0 7px #003a32,
+      0 0 0 5px #100e0b;
+  }
+  .arena .cloth,
+  .arena .felt:after {
+    display: none;
+  }
+  .game .arena .felt b,
+  .game .arena:has(.board .cards) .felt b {
+    font-size: 16px;
+    top: 22%;
+    background: none;
+  }
+  .game .arena:has(.board .card) .felt b {
+    visibility: hidden;
+  }
+  .arena .seat {
+    left: var(--x);
+    top: var(--y);
+    width: clamp(70px, 11vw, 92px);
+  }
+  .arena .seat .player,
+  .arena .seat .open {
+    min-height: 32px;
+    font-size: 12px;
+    gap: 1px;
+    padding: 2px;
+  }
+  .arena .seat .avatar {
+    width: 23px;
+    margin-top: -14px;
+  }
+  .arena .seat small {
+    font-size: 10px;
+    padding: 1px 4px;
+  }
+  .arena .seat .cards {
+    right: 0;
+    top: -10px;
+    transform: none;
+  }
+  .arena .seat .card,
+  .arena .seat:has(.card:nth-child(4)) .card {
+    width: 14px;
+  }
+  .arena .seat em {
+    font-size: 10px;
+    left: -5px;
+    right: auto;
+    top: -6px;
+    padding: 2px 3px;
+  }
+  .arena .board,
+  .arena .board:not(:has(.card)) {
+    font-size: 13px;
+    top: 53%;
+    gap: 1px;
+  }
+  .arena .board .card {
+    width: clamp(26px, 8dvh, 40px);
+  }
+  .arena .board:has(.cards + .cards) .card {
+    width: clamp(19px, 5dvh, 28px);
+  }
+  .tray {
+    flex-direction: row;
+    min-height: 62px;
+    gap: 2vw;
+    padding: 4px;
+  }
+  .tray .card {
+    width: clamp(36px, 12dvh, 48px) !important;
+  }
+  .tray button,
+  .tray .actions button {
+    min-height: 40px;
+    font-size: 14px;
+    padding: 5px 9px;
+  }
+  .tray .actions,
+  .tray .buttons {
+    gap: 5px;
+  }
+}
+
+@media (orientation: landscape) and (min-width: 520px) and (max-height: 375px) {
+  .game .arena .seat .player {
+    position: relative;
+    padding: 6px 2px 1px;
+    line-height: 1.05;
+  }
+  .game .arena .seat .avatar {
+    position: absolute;
+    width: 19px;
+    height: 19px;
+    padding: 1px;
+    border-width: 1px;
+    margin: 0;
+    top: -14px;
+  }
+  .game .arena .seat .avatar svg {
+    width: 14px;
+    height: 14px;
+  }
+  .game .arena .seat .card {
+    width: 12px;
+  }
+  .game .arena .felt b,
+  .game .arena:has(.board .cards) .felt b {
+    font-size: 14px;
+    top: 18%;
+  }
+  .game .arena .seat {
+    left: var(--sx);
+    top: var(--sy);
+  }
+  .game .arena .board {
+    gap: 0;
+    font-size: 12px;
+  }
 }

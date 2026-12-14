@@ -8,7 +8,7 @@ export const headers = {
   'Cross-Origin-Resource-Policy': 'same-origin',
   'Cross-Origin-Opener-Policy': 'same-origin',
   'Content-Security-Policy':
-    "default-src 'self'; connect-src 'self' wss://ddpoker.drohadto-hosting.workers.dev; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'self'",
+    "default-src 'self'; connect-src 'self' wss://ddcompanion.com wss://ddpoker.drohadto-hosting.workers.dev; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'self'",
   'Cache-Control': 'no-store',
 }
 export function allow(map, ip, category) {

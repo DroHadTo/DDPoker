@@ -2,7 +2,7 @@
 
 A free multiplayer poker lounge for play chips. Chips have no cash value. There are no purchases, subscriptions or upgrades.
 
-[Play DDPoker](https://ddpoker.drohadto-hosting.workers.dev/) · [Privacy and security](SECURITY.md) · [Rights and attribution](NOTICE.md)
+[Play DDPoker](https://ddcompanion.com/games/DDPoker) · [Privacy and security](SECURITY.md) · [Rights and attribution](NOTICE.md)
 
 The code is publicly visible for inspection. All rights to original code, brand and artwork are reserved. No reuse license is granted.
 
@@ -11,6 +11,16 @@ The code is publicly visible for inspection. All rights to original code, brand 
 Choose **Tournaments → New tournament**. Select the maximum number of players and seats per table. Multi-table events support up to 100 players and 3–10 seats per table. A two-seat heads-up freezeout is also available through Create Table with a two-player field. Invite players and resolve requests, then choose **Start tournament**.
 
 Seats are shuffled at the first deal. All tables play one hand each per round. At the end of each round, the server combines tables whenever the remaining players fit and balances table sizes to within one player. Chips and time banks travel with the player. Use the trophy to see standings, moves and results. Entries lock at the start. A disconnected player's clock continues and the server checks or folds on timeout. A player can rejoin through the same invitation or My Tables.
+
+### Tournament hosts
+
+The creator hosts that event. For 14 players choose a field of at least 14 and 10 seats per table. Share one invitation. Everyone signs in, joins the same tournament and starts at one of two tables of seven. The tables combine between rounds once ten or fewer players remain.
+
+- Open **Table options → Manage hosts**. Select a player, then **Make co-host** to let them approve or decline entries, start play and pause or resume. Only the current host can assign roles. Multiple co-hosts are allowed.
+- Use **Transfer host** to hand over immediately, including mid-hand or after elimination. This passes the role without moving chips or changing anyone's seat. An eliminated host can watch and continue managing the event.
+- If the host stops checking in for 90 seconds, a connected co-host takes priority, followed by the longest-connected active player. Keep the tournament open in the foreground. Putting a phone to sleep can interrupt check-ins. If nobody qualifies, the server waits for an eligible player to reconnect.
+- Hands and clocks continue without the host. A deliberate pause applies after the current hands and stays in place until a host or co-host resumes. Returning after a handoff does not restore the old role.
+- Host controls apply only within that event. They never grant access to hidden cards, private profiles, deck order, tournament stack edits or results changes.
 
 Monthly UTC standings count public freezeouts with at least four players and no bots. One point per opponent outlasted and five bonus points for first place. Listing your rank is optional. Rankings are for entertainment, with no prizes.
 
@@ -29,7 +39,7 @@ For a second human player, use a different browser or a private window on the sa
 - Start with six seats, 5/10 blinds and 1,000 chips. Choose a private table to share by invitation, or list it in the local public lobby. A table password and host approval are optional.
 - Choose No-Limit Texas Hold’em, Pot-Limit Omaha or Omaha Hi-Lo. Omaha requires exactly two hole cards and three board cards. The low hand in Hi-Lo needs five distinct ranks of eight or lower, with aces low.
 - Set the action timer and time bank. Optional settings include antes, straddles, bomb pots, double boards and running it twice. For a single-table freezeout, set the blind level duration.
-- Use the host controls between hands to manage players, transfer hosting or close the table. Review the ledger and export it as CSV. Hand history lets you step through past hands.
+- In a ring game, use the host controls between hands to manage players, transfer hosting or close the table. Review the ledger and export it as CSV. Hand history lets you step through past hands.
 - Chat is available at the table. Voice and camera are optional and require browser permission. Direct peer connections can fail across different networks. There is no relay service.
 
 ## Local data and testing

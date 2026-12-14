@@ -18,7 +18,7 @@ test('Release manifest contains source and approved assets only', (t) => {
   }
   assert.ok(files.length > 15)
   const allowed =
-    /^(?:\.gitignore|[A-Za-z0-9_-]+\.(?:md|js|txt)|Start DDPoker\.cmd|package\.json|test\/[\w-]+\.test\.js|public\/(?:app\.js|call\.js|icons\.js|index\.html|style\.css|art\/(?:poker\.png|salon\.png|lounge\.png|gary\.gif)))$/
+    /^(?:\.gitignore|[A-Za-z0-9_-]+\.(?:md|js|txt)|Start DDPoker\.cmd|package\.json|test\/(?:support\.js|[\w-]+\.test\.js)|public\/(?:app\.js|call\.js|icons\.js|index\.html|style\.css|art\/(?:poker\.png|salon\.png|lounge\.png|gary\.gif)))$/
   for (const file of files) {
     assert.match(file, allowed)
     const data = readFileSync(file)
