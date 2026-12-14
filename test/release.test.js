@@ -18,7 +18,7 @@ test('Release manifest contains source and approved assets only', (t) => {
   }
   assert.ok(files.length > 15)
   const allowed =
-    /^(?:\.gitignore|[A-Za-z0-9_-]+\.(?:md|js|txt)|Start DDPoker\.cmd|package\.json|test\/(?:support\.js|[\w-]+\.test\.js)|public\/(?:app\.js|call\.js|icons\.js|index\.html|style\.css|art\/(?:ddpoker\.jpeg|poker\.png|salon\.png|lounge\.png|gary\.gif)))$/
+    /^(?:\.gitignore|[A-Za-z0-9_-]+\.(?:md|js|txt)|Start DDPoker\.cmd|package\.json|test\/(?:support\.js|[\w-]+\.test\.js)|public\/(?:app\.js|call\.js|icons\.js|index\.html|style\.css|art\/(?:ddpoker\.jpeg|poker\.png|salon\.webp|lounge\.png|gary\.gif)))$/
   for (const file of files) {
     assert.match(file, allowed)
     const data = readFileSync(file)
@@ -28,7 +28,10 @@ test('Release manifest contains source and approved assets only', (t) => {
         ? '47494638'
         : file.endsWith('.jpeg')
           ? 'ffd8ffe0'
-          : '89504e47'
+          : file.endsWith('.webp')
+            ? '52494646'
+            : '89504e47'
+      if (file.endsWith('.webp')) assert.equal(data.toString('ascii', 8, 12), 'WEBP')
       assert.equal(prefix.toString('hex'), signature)
       assert.ok(createHash('sha256').update(data).digest('hex').length === 64)
       continue

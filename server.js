@@ -54,13 +54,14 @@ const publicFiles = new Map(
     'style.css',
     'art/ddpoker.jpeg',
     'art/poker.png',
-    'art/salon.png',
+    'art/salon.webp',
     'art/gary.gif',
     'art/lounge.png',
   ].map((k) => ['/' + k, k]),
 )
 const types = {
   png: 'image/png',
+  webp: 'image/webp',
   jpeg: 'image/jpeg',
   gif: 'image/gif',
   html: 'text/html; charset=utf-8',
@@ -108,7 +109,7 @@ const server = createServer(async (req, res) => {
       if (!file) return respond(res, { error: 'Not found' }, 404)
       const type = file.split('.').pop()
       const data = cache.get(file) || readFileSync(new URL('public/' + file, import.meta.url))
-      if (['png', 'gif'].includes(type)) cache.set(file, data)
+      if (['png', 'webp', 'gif'].includes(type)) cache.set(file, data)
       res.writeHead(200, {
         'Content-Type': types[type],
         'Cache-Control': cache.has(file) ? 'public, max-age=86400' : 'no-cache',

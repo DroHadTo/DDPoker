@@ -172,7 +172,7 @@ const assets = {
   '/call.js': 'application/javascript',
   '/app.js': 'application/javascript',
   '/art/gary.gif': 'image/gif',
-  '/art/salon.png': 'image/png',
+  '/art/salon.webp': 'image/webp',
   '/art/lounge.png': 'image/png',
   '/art/ddpoker.jpeg': 'image/jpeg',
   '/art/poker.png': 'image/png',

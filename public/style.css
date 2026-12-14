@@ -301,7 +301,7 @@ footer {
   gap: clamp(24px, 3vw, 66px);
   border-bottom: 1px solid #967142;
   background-image:
-    linear-gradient(90deg, #090708 0%, #100605f7 22%, #130707ad 37%, transparent 58%), url(art/salon.png);
+    linear-gradient(90deg, #090708 0%, #100605f7 22%, #130707ad 37%, transparent 58%), url(art/salon.webp);
   background-size:
     cover,
     auto 100%;
@@ -441,7 +441,7 @@ footer {
   justify-content: space-around;
   gap: 30px;
   padding: 28px 5vw;
-  background-image: linear-gradient(90deg, #0b060779, #06050822 45%, #080709b0), url(art/salon.png);
+  background-image: linear-gradient(90deg, #0b060779, #06050822 45%, #080709b0), url(art/salon.webp);
   background-size: cover;
   background-position: center;
 }
@@ -1146,7 +1146,7 @@ input[type='range'] {
       65% center;
     background-size: cover, cover;
     background-image:
-      linear-gradient(90deg, #0a0709fa 0%, #090508b0 38%, transparent 90%), url(art/salon.png);
+      linear-gradient(90deg, #0a0709fa 0%, #090508b0 38%, transparent 90%), url(art/salon.webp);
   }
   .cta button {
     padding-inline: 14px;
@@ -1281,7 +1281,7 @@ input[type='range'] {
     padding: 0 15px 25px;
     background-size: auto 42vh;
     background-position: center top;
-    background-image: linear-gradient(#070708c9 0%, transparent 52%, #090809 100%), url(art/salon.png);
+    background-image: linear-gradient(#070708c9 0%, transparent 52%, #090809 100%), url(art/salon.webp);
   }
   .intro {
     padding: 24px 0 12px;
@@ -1311,7 +1311,7 @@ input[type='range'] {
       center 57%;
     background-image:
       linear-gradient(#090809 0%, #090809e6 10%, #09080922 42%, transparent 70%, #090809 95%),
-      url(art/salon.png);
+      url(art/salon.webp);
     align-items: center;
     justify-content: space-between;
   }
@@ -1392,7 +1392,7 @@ input[type='range'] {
     background-position:
       center,
       130% center;
-    background-image: linear-gradient(90deg, #080809 5%, #090809ab 55%, transparent), url(art/salon.png);
+    background-image: linear-gradient(90deg, #080809 5%, #090809ab 55%, transparent), url(art/salon.webp);
   }
   .heading h1 {
     font-size: clamp(38px, 10vw, 52px);
@@ -1866,7 +1866,7 @@ aside .nav:nth-of-type(6) {
   .hero {
     background-image:
       linear-gradient(90deg, #090708 0%, #100605ff 29%, #130707bd 37%, transparent 58%),
-      url(art/salon.png);
+      url(art/salon.webp);
     background-size:
       cover,
       70% 100%;
@@ -1911,14 +1911,14 @@ aside .nav:nth-of-type(6) {
         transparent 70%,
         #090809 94%
       ),
-      url(art/salon.png);
+      url(art/salon.webp);
     background-position:
       center,
       center 70%;
   }
   .auth {
     background-image:
-      linear-gradient(#070708ed, #07070899 26%, transparent 51%, #090809 100%), url(art/salon.png);
+      linear-gradient(#070708ed, #07070899 26%, transparent 51%, #090809 100%), url(art/salon.webp);
   }
   .arena:has(.board .cards) .felt b {
     font-size: 6cqw;
@@ -1991,7 +1991,7 @@ aside .nav:nth-of-type(6) {
   padding: clamp(12px, 4vw, 48px);
   background:
     linear-gradient(#09080877, #090909dd),
-    url(art/salon.png) center/cover;
+    url(art/salon.webp) center/cover;
 }
 .signup .panel {
   margin: auto;
