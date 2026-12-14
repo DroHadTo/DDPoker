@@ -41,7 +41,17 @@ const card = (v) =>
         v,
       )
     : sprite(26, 1442, 300, 420, 'card', 'Face down')
-const cards = (a) => `<div class="cards">${a.map(card).join('')}</div>`
+const cards = (a) =>
+  `<div class="cards">${a
+    .map((v) => {
+      if (!v) return card(v)
+      const suit = '♠♥♣♦'['SHCD'.indexOf(v.at(-1))]
+      return card(v).replace(
+        'class="sprite card"',
+        `class="sprite card face ${'♥♦'.includes(suit) ? 'redSuit' : ''}" data-rank="${esc(v.slice(0, -1))}" data-suit="${suit}"`,
+      )
+    })
+    .join('')}</div>`
 const mark = () => sprite(30, 1891, 65, 58, 'mark', 'Doginal Dogs')
 const avatar = (p) =>
   p.bot
@@ -62,6 +72,7 @@ const nav = [
   ['Lobby', 'House'],
   ['My Tables', 'Table2'],
   ['Tournaments', 'Trophy'],
+  ['Leaderboard', 'Trophy'],
   ['Clubs', 'Club'],
   ['Friends', 'UsersRound'],
   ['Profile', 'UserRound'],
@@ -92,7 +103,7 @@ const route = () =>
   location.hash
     .slice(1)
     .toUpperCase()
-    .match(/^T\/([A-F0-9]{12})$/)?.[1]
+    .match(/^T\/([A-Z0-9]{5}|[A-F0-9]{12})$/)?.[1]
 let messageTimer
 function toast(t) {
   const el = modal.open
@@ -148,6 +159,9 @@ function clearPrivate() {
   stream?.close()
   stream = null
   historyRows = []
+  ladder = null
+  finishRows = []
+  finishPage = 0
   replay = null
   r = null
   u = null
@@ -156,6 +170,12 @@ function clearPrivate() {
   page = 'Lobby'
   app.replaceChildren()
 }
+window.addEventListener('pageshow', (event) => {
+  if (event.persisted) {
+    clearPrivate()
+    refresh().catch(() => auth())
+  }
+})
 const changes = typeof BroadcastChannel === 'function' ? new BroadcastChannel('ddpoker-auth') : null
 if (changes)
   changes.onmessage = () => {
@@ -167,14 +187,14 @@ function home(data) {
   if (u && u.id !== data.me?.id) clearPrivate()
   H = data
   u = data.me
-  if (stream instanceof WebSocket && stream.readyState === 1) stream.send(route() || '')
+  if (stream instanceof WebSocket && stream.readyState === 1) stream.send(r?.code || route() || '')
   if (!u) {
     stream?.close()
     stream = null
   } else if (!stream && location.protocol === 'https:') {
     const ws = (stream = new WebSocket('wss://' + location.host + mount + '/stream'))
     ws.onopen = () => {
-      ws.send(route() || '')
+      ws.send(r?.code || route() || '')
       sync()
     }
     ws.onmessage = () => setTimeout(sync, 40)
@@ -194,7 +214,7 @@ function home(data) {
   }
 }
 function header() {
-  return `<header>${btn('go:Lobby', mark() + 'DDPoker', '', 'brand flat')}<div class="tools">${u ? `<span class="status"><i></i>${H.online} online</span>${btn('sound', '', sound ? 'Volume2' : 'VolumeX', 'flat hideSmall', 'Sound')}${btn('alerts', '', 'Bell', 'flat bell ' + (u.alerts.length ? 'alert' : ''), 'Notifications')}${btn('go:Profile', avatar(u) + '<span>' + esc(u.name) + '</span>' + icon('ChevronDown', 16), '', 'flat account', 'Profile')}` : `<span class="gold">${icon('Spade', 18)} Free play</span>`}</div></header>`
+  return `<header>${btn('go:Lobby', mark() + 'DDPoker', '', 'brand flat')}<div class="tools">${u ? `<span class="status"><i></i>${H.online} online</span>${btn('sound', '', sound ? 'Volume2' : 'VolumeX', 'flat hideSmall', 'Sound')}${btn('alerts', '', 'Bell', 'flat bell ' + (u.alerts.length ? 'alert' : ''), 'Notifications')}${btn('go:Profile', avatar(u) + '<span>' + esc(u.name) + '</span>' + icon('ChevronDown', 16), '', 'flat account', 'Profile')}` : btn('publicRanks', 'Leaderboard', 'Trophy', 'flat gold')}</div></header>`
 }
 function menu(list) {
   return list
@@ -222,7 +242,7 @@ function auth() {
   <div class="access panel"><div class="tabs">${btn('register', 'Create account', '', showAuth ? 'selected' : '')}${btn('login', 'Sign in', '', !showAuth ? 'selected' : '')}</div>
   <form id="auth">${input('name', 'Username', '', 'required minlength="3" maxlength="18" autocomplete="username" pattern="[A-Za-z0-9_]+" placeholder="' + (showAuth ? 'Choose a username' : 'Your username') + '"')}
   ${input('password', 'Password', '', 'required minlength="8" maxlength="128" placeholder="At least 8 characters" autocomplete="' + (showAuth ? 'new' : 'current') + '-password"', 'password')}
-  ${showAuth ? photo() + '<small>Photos are private until shared in Profile.</small>' : ''}
+  ${showAuth ? photo() + '<small>Your photo is private. Ratings appear under a public alias by default.</small>' : ''}
   ${submit(showAuth ? 'Create account' : 'Sign in', 'LogIn')}<small>Free play chips only · No cash value</small><div class="buttons">${btn('privacy', 'Privacy', '', 'flat gold')}${!showAuth ? btn('reset', 'Recover account', '', 'flat gold') : ''}</div></form></div></main>`
 }
 function listRooms(rooms) {
@@ -423,8 +443,69 @@ function config(form) {
 }
 function profile() {
   pic = undefined
-  return `<form id="profile" class="panel">${photo()}${input('name', 'Username', u.name, 'required maxlength="18"')}${input('bio', 'Private bio', u.bio, 'maxlength="150"')}${toggle('sharePic', 'Show my avatar to players', u.sharePic)}${toggle('sharePresence', 'Show when I’m online', u.sharePresence)}${toggle('rankPublic', 'List my seasonal rank', u.rankPublic)}${submit('Save profile', 'Check')}${btn('recovery', 'Generate recovery key', 'Lock', 'outline')}${btn('sessions', 'Sign out other devices', '', 'outline')}${btn('privacy', 'Privacy', '', 'flat gold')}${btn('logout', 'Sign out', 'LogOut', 'outline wide')}${btn('erase', 'Delete account', '', 'danger wide')}</form>`
+  return `<form id="profile" class="panel">${photo()}${input('name', 'Username', u.name, 'required maxlength="18"')}${input('bio', 'Private bio', u.bio, 'maxlength="150"')}${toggle('sharePic', 'Show my avatar to players', u.sharePic)}${toggle('sharePresence', 'Show when I’m online', u.sharePresence)}${toggle('showRankName', 'Use my username on the public leaderboard', u.showRankName)}<small>Default public alias · ${esc(u.career.alias)}</small>${toggle('rankPublic', 'List my seasonal rank', u.rankPublic)}${submit('Save profile', 'Check')}${btn('recovery', 'Generate recovery key', 'Lock', 'outline')}${btn('sessions', 'Sign out other devices', '', 'outline')}${btn('privacy', 'Privacy', '', 'flat gold')}${btn('logout', 'Sign out', 'LogOut', 'outline wide')}${btn('erase', 'Delete account', '', 'danger wide')}</form>`
 }
+let ladder = null,
+  finishPage = 0,
+  finishRows = []
+function pages(action, n, max) {
+  if (max <= 1) return ''
+  return (
+    '<div class="buttons">' +
+    (n > 0 ? btn(action + ':' + (n - 1), 'Previous', 'ChevronLeft', 'outline') : '') +
+    '<span>' +
+    (n + 1) +
+    ' / ' +
+    max +
+    '</span>' +
+    (n + 1 < max ? btn(action + ':' + (n + 1), 'Next', 'ChevronRight', 'outline') : '') +
+    '</div>'
+  )
+}
+function rankings(data) {
+  const self = data.me
+  return `<div class="ladder panel"><div class="rankingTop"><div><div class="eyebrow">All time · ${fmt(data.total)} players</div><h2>DDPoker Grand Leaderboard</h2></div>${icon('Trophy', 32)}</div>
+ ${self ? `<div class="personalRank"><strong>Your rank · #${fmt(self.rank)}</strong><span>${esc(self.name)} · ${fmt(self.rating)} · ${esc(self.level)}</span></div>` : ''}
+ <div class="scoreLine scoreHead"><span>Rank</span><span>Player</span><span>Games</span><span>Rating</span></div>
+ ${data.rows.map((p) => `<div class="scoreLine ${p.self ? 'myRank' : ''}"><b>${fmt(p.rank)}</b><span>${esc(p.name)}${p.self ? ' · You' : ''}<small>${esc(p.level)}</small></span><span>${fmt(p.games)}</span><strong>${fmt(p.rating)}</strong></div>`).join('') || empty('The first completed hand will put a player on the board.')}
+ ${pages('ranks', data.page, data.pages)}
+ <details><summary>How ratings work</summary><p>Start at 1,000. A tournament counts once by final place. At a regular table each hand counts by net chips won or lost. Ties share a place. Your result against each human opponent is compared with the expected result from both ratings. The average difference changes your rating by up to 40 points in tournaments or 8 per regular hand.</p>
+ <p>Both public and private games count. Practice counts toward your record. Beating bots earns no rating points. Your level becomes established after five rated results.</p>
+ <p>Everyone uses a public alias unless they choose to list their username in Profile. Only your rating, level, rank and game count are published here.</p></details>
+ ${u ? btn('go:Statistics', 'My results', 'ChartNoAxesColumn', 'green wide') : ''}</div>`
+}
+async function showRanks(n = 0) {
+  const request = ++rev
+  const data = await api('leaderboard', { page: n })
+  if (request !== rev) return
+  ladder = data
+  if (u) {
+    page = 'Leaderboard'
+    renderPage()
+  } else
+    app.innerHTML =
+      header() +
+      '<main class="page publicScores">' +
+      btn('backAuth', 'Back to sign in', 'ArrowLeft', 'flat gold') +
+      rankings(data) +
+      '</main>'
+  scrollTo(0, 0)
+}
+function progressPanel() {
+  const c = u.career,
+    earned = u.achievements.filter((x) => x.earned).length
+  return `<div class="panel career"><div class="rankingTop"><div><div class="eyebrow">Player rating</div><h2>${fmt(c.rating)} · ${esc(u.skill)}</h2></div>${icon('Trophy', 32)}</div>
+ <p>${fmt(c.games)} results · ${fmt(c.firsts)} outright firsts · ${fmt(c.titles)} tournament wins against players</p>
+ <small>Public name · ${esc(u.showRankName ? u.name : c.alias)}</small>
+ ${btn('go:Leaderboard', 'Grand leaderboard', 'Trophy', 'outline wide')}
+ <h3>Achievements · ${earned} / ${u.achievements.length}</h3>
+ <div class="achievements">${u.achievements.map((x) => `<div class="${x.earned ? 'earned' : ''}">${icon(x.earned ? 'Check' : 'Lock', 17)}<span><strong>${esc(x.title)}</strong><small>${esc(x.goal)}</small></span></div>`).join('')}</div></div>`
+}
+function finishes() {
+  return `<div class="panel career"><h3>My finishes</h3>${finishRows.map((x) => `<div class="finishRow"><span>${x.num ? 'Hand #' + x.num : 'Tournament'}<small>${new Date(x.ended).toLocaleString()}</small></span><strong>#${x.place} / ${x.field}</strong><span>${fmt(x.rating)} <small>${money(x.delta)} pts</small></span></div>`).join('') || empty('Your results will appear here after play.')}
+ ${pages('finishes', finishPage, Math.ceil(u.career.games / 25))}</div>`
+}
+
 function stats() {
   return `<div class="stats">${[
     ['Hands', u.stats.hands],
@@ -438,9 +519,10 @@ function stats() {
 function renderPage() {
   let html = ''
   if (page === 'Lobby') return lobby()
-  if (page === 'Profile') html = profile()
+  if (page === 'Profile') html = profile() + progressPanel()
+  if (page === 'Leaderboard' && ladder) html = rankings(ladder)
   if (page === 'Friends') html = friends()
-  if (page === 'Statistics') html = stats()
+  if (page === 'Statistics') html = progressPanel() + stats() + finishes()
   if (page === 'Settings')
     html = `<div class="panel">${toggle('sound', 'Sound effects', sound)}${toggle('motion', 'Animations', localStorage.motion !== 'off')}${btn('full', 'Toggle fullscreen', 'Maximize', 'outline')}<p>Blocked players</p>${u.blocked.map((p) => btn('unblock:' + p.id, 'Unblock ' + esc(p.name), '', 'outline')).join('') || empty('No players blocked.')}</div>`
   if (page === 'My Tables' || page === 'Tournaments') {
@@ -480,7 +562,9 @@ function renderPage() {
             `<div class="row entry"><div><strong>${esc(x.name)} · #${x.number}</strong><small>${game(x.game)} · ${new Date(x.end).toLocaleDateString()}</small></div>${cards(x.cards)}<b>${money(x.net)}</b>${btn('watch:' + i, '', 'CirclePlay', 'outline', 'Replay hand')}</div>`,
         )
         .join('') || empty('Your completed hands will appear here.')
-  frame(`<section class="page">${head(page)}${html}</section>`)
+  frame(
+    `<section class="page">${page === 'Leaderboard' ? btn('go:Lobby', 'Lobby', 'ArrowLeft', 'flat gold boardBack') : head(page)}${html}</section>`,
+  )
 }
 function seats() {
   const roster = r.event?.round
@@ -513,7 +597,7 @@ function seats() {
       p
         ? `<button class="player" data-do="${p.bot ? 'manage' : 'player:' + p.id}">${avatar(p)}${blind ? '<em>' + blind + '</em>' : ''}
     <strong>${esc(p.name)}</strong><b>${fmt(a && !h.done ? a.stack : p.stack)}</b></button>
-    ${a && !a.fold && (!isMe || h.done) && (!h.done || h.showdown) ? cards(a.cards) : ''}
+    ${a && !a.fold && (!isMe || h.done) && (!h.done || (a.cards.some(Boolean) && !['hidden', 'mucked'].includes(a.disclosure))) ? cards(a.cards) : ''}
     <small>${active ? (isMe ? 'Your turn' : 'Acting') : win ? 'Winner' : p.away ? 'Away' : p.exit ? 'Leaving' : p.request ? 'Refill' : a && !h.done ? a.last || '' : p.online === false ? 'Offline' : ''}</small>`
         : btn('select:' + i, 'Seat ' + (i + 1), 'Plus', 'open')
     }
@@ -527,7 +611,7 @@ function board() {
   const h = r.hand
   if (!h)
     return `<div class="waiting"><b>${r.seats.length} / ${r.cfg.size} seated</b><small>${canDeal() ? 'Ready to play' : 'Waiting for players'}</small></div>`
-  return `<div class="board"><small>${h.street} · #${h.number}</small><strong>${chip(3)} Pot ${fmt(h.pot)}</strong>${cards(h.board)}${h.second.length ? cards(h.second) : ''}
+  return `<div class="board" data-do="zoom" role="button" tabindex="0" aria-label="Enlarge table cards"><small>${h.street} · #${h.number}</small><strong>${chip(3)} Pot ${fmt(h.pot)}</strong>${cards(h.board)}${h.second.length ? cards(h.second) : ''}
  ${h.done ? `<small class="winners">${[...new Set(h.results.filter((w) => !w.refund).map((w) => w.name))].map(esc).join(' + ')} won</small>` : ''}</div>`
 }
 function controls() {
@@ -539,7 +623,20 @@ function controls() {
     p = h?.players.find((x) => x.id === u.id)
   const active = playing && h.players[h.actor]
   let content = ''
-  if (r.champion) return '<h2>Champion · ' + esc(r.champion) + '</h2>'
+  const choices =
+    p?.disclosure === 'hidden' && h?.done
+      ? btn('showCards:' + h.number, 'Show cards', 'Eye', 'green') +
+        btn('muckCards:' + h.number, 'Muck', '', 'outline')
+      : ''
+  if (r.champion)
+    return (
+      '<div class="buttons"><strong>Champion · ' +
+      esc(r.champion) +
+      '</strong>' +
+      choices +
+      btn('result', 'Result', 'Trophy', 'outline') +
+      '</div>'
+    )
   if (!me) {
     if (r.pending.some((q) => q.id === u.id))
       content = 'Request pending ' + btn('cancel', 'Withdraw', '', 'outline')
@@ -583,6 +680,7 @@ function controls() {
       if (r.seats.length < c.size) content += btn('invite', 'Invite', 'UserPlus', 'outline')
     } else if (me) content += 'Waiting for the host'
     if (me && !c.tourney && me.stack < c.stack) content += btn('refill', 'Refill', '', 'outline')
+    if (choices) content = choices + content.replace('Waiting for the host', '')
     if (h) content += btn('result', 'Result', 'Trophy', 'flat')
     if (h && c.rabbit && !h.showdown && h.board.length < 5 && me)
       content += btn('rabbit', 'Rabbit', '', 'flat')
@@ -592,7 +690,7 @@ function controls() {
     content += btn('pause', 'Resume', 'Play', 'green')
   if (r.event?.eliminated && host && !r.champion)
     content += btn('hosts', 'Manage hosts', 'UsersRound', 'outline')
-  return `${playing && p && !p.fold ? '<div class="pocket">' + cards(p.cards) + '</div>' : ''}<div class="buttons">${content}</div>`
+  return `${p && !p.fold && (playing || choices) ? '<button data-do="zoom" aria-label="Enlarge cards" class="pocket flat">' + cards(p.cards) + '</button>' : ''}<div class="buttons">${content}</div>`
 }
 let lastHand = '',
   lastStage = -1,
@@ -746,7 +844,7 @@ function quickSeat() {
 function privacy() {
   popup(
     'Your privacy',
-    `<p>Players see your username, chips and game actions. Your bio and notes stay private. Photo, presence and season listing are off until you enable them.</p>
+    `<p>Players see your username, chips and game actions. Your bio and notes stay private. Photos, presence and the seasonal list are opt-in. The public leaderboard shows a random alias, rating, rank, level and game count. You can choose to list your username instead.</p>
  <p>Table members see chat. Friends receive the messages you send. Anyone with a table invitation can request a seat. Set a password or require approval for private games.</p>
  <p>The operator stores credentials as salted hashes, session hashes, game history, photos, messages and reports. Direct messages are not end-to-end encrypted. Do not share private details in them. Optional calls can expose your network address to other participants.</p>
  <p>Use a unique password. Generate a recovery key in Profile and store it privately.</p>`,
@@ -787,6 +885,14 @@ function table() {
     if (modal.dataset.key === 'manage' && !modal.querySelector('input:focus')) manage()
     if (modal.dataset.key === 'hosts') hostPanel()
     if (modal.dataset.key === 'role') rolePanel(modal.dataset.player)
+    if (modal.dataset.key === 'zoom') {
+      if (modal.dataset.hand !== String(h?.number)) modal.close()
+      else zoomCards(h)
+    }
+    if (modal.dataset.key === 'result') {
+      if (modal.dataset.hand !== String(h?.number)) modal.close()
+      else resultPanel(h)
+    }
     modal.scrollTop = scroll
   }
   if (announce) toast(changed.message)
@@ -865,6 +971,12 @@ function replayFrame() {
 }
 function updateClock() {
   updateHandoff()
+  const deal = $('.tray [data-do=deal]')
+  if (deal && r?.waitUntil) {
+    const left = Math.ceil((r.waitUntil - Date.now() - skew) / 1000)
+    deal.disabled = left > 0
+    deal.textContent = left > 0 ? 'Next hand · ' + left + 's' : 'Next hand'
+  }
   const el = $('#clock')
   if (!el || !r) return
   const time = r.hand?.deadline || r.nextAt
@@ -878,6 +990,11 @@ async function refresh() {
   const data = await api('home')
   if (version !== rev) return
   home(data)
+  if (location.hash === '#leaderboard') {
+    r = null
+    return showRanks()
+  }
+  if (page === 'Leaderboard') page = 'Lobby'
   if (!u) {
     auth()
     return
@@ -887,6 +1004,8 @@ async function refresh() {
       const room = await api('room', { code: route() })
       if (version !== rev) return
       r = room
+      if (room.invite !== route()) window.history.replaceState(null, '', entry + '#t/' + room.invite)
+      if (stream instanceof WebSocket && stream.readyState === 1) stream.send(room.code)
       page = 'Table'
       table()
       return
@@ -907,6 +1026,11 @@ async function go(s) {
   r = null
   page = s
   window.history.replaceState(null, '', entry)
+  if (page === 'Leaderboard') window.history.replaceState(null, '', entry + '#leaderboard')
+  if (page === 'Statistics') {
+    finishPage = 0
+    finishRows = await api('finishes', { page: 0 })
+  }
   if (['Hand History', 'Replays'].includes(page)) historyRows = await api('history')
   await refresh()
   scrollTo(0, 0)
@@ -970,9 +1094,79 @@ function fillDm(id) {
     .join('')
   $('#dmfeed').scrollTop = $('#dmfeed').scrollHeight
 }
+function zoomCards(h) {
+  if (!h) return
+  const self = h.players.find((p) => p.id === u.id)
+  popup(
+    'Hand #' + h.number,
+    `<div class="enlarged">
+ ${self ? '<h3>Your cards' + (self.fold ? ' · Folded' : '') + '</h3>' + cards(self.cards) : ''}
+ ${h.board.length ? '<h3>Board</h3>' + cards(h.board) : ''}
+ ${h.second.length ? '<h3>Second board</h3>' + cards(h.second) : ''}
+ ${h.done ? btn('result', 'Hand result', 'Trophy', 'outline wide') : ''}
+ ${btn('dismiss', 'Back to table', 'ArrowLeft', 'green wide')}</div>`,
+    'zoom',
+  )
+  modal.dataset.hand = String(h.number)
+}
+function resultPanel(h) {
+  if (!h?.done) return
+  const self = h.players.find((p) => p.id === u.id)
+  const open = h.players.filter(
+    (p) =>
+      p.cards.some(Boolean) &&
+      !p.fold &&
+      (p.disclosure === 'required' || p.disclosure === 'shown' || (!p.disclosure && h.showdown)),
+  )
+  const visible = open
+    .map(
+      (p) =>
+        `<div class="revealRow"><strong>${esc(p.name)}${p.disclosure === 'shown' ? ' · Shown' : ''}</strong>${cards(p.cards)}</div>`,
+    )
+    .join('')
+  popup(
+    'Hand #' + h.number,
+    `<div class="outcome">
+ ${h.results.map((w) => `<div class="row"><div>${esc(w.name)}<small>${esc(w.label)}</small></div><b>+${fmt(w.amount)}</b></div>`).join('')}
+ ${visible || '<p>No hand was required to show.</p>'}
+ ${self && !open.includes(self) ? '<div class="revealRow"><strong>Your cards · Private</strong>' + cards(self.cards) + '</div>' : ''}
+ ${self?.disclosure === 'hidden' ? '<p>Showing shares your cards with the table and in replays. Muck or do nothing to keep them private.</p><div class="buttons">' + btn('showCards:' + h.number, 'Show cards', 'Eye', 'green') + btn('muckCards:' + h.number, 'Muck', '', 'outline') + '</div>' : ''}
+ ${btn('log', 'View ledger', 'History', 'outline wide')}</div>`,
+    'result',
+  )
+  modal.dataset.hand = String(h.number)
+}
+document.addEventListener('keydown', (event) => {
+  if (event.target.matches?.('.board') && ['Enter', ' '].includes(event.key)) {
+    event.preventDefault()
+    zoomCards(r?.hand)
+  }
+})
 async function click(action) {
   const [k, x] = action.split(':'),
     h = r?.hand
+  if (k === 'publicRanks') {
+    if (route()) return popup('Grand leaderboard', rankings(await api('leaderboard')), 'inviteRanks')
+    window.history.pushState(null, '', entry + '#leaderboard')
+    return showRanks()
+  }
+  if (k === 'backAuth') {
+    window.history.replaceState(null, '', entry)
+    return auth()
+  }
+  if (k === 'ranks') {
+    if (modal.open && modal.dataset.key === 'inviteRanks')
+      return popup('Grand leaderboard', rankings(await api('leaderboard', { page: +x })), 'inviteRanks')
+    return showRanks(+x)
+  }
+  if (k === 'finishes') {
+    finishRows = await api('finishes', { page: +x })
+    finishPage = +x
+    renderPage()
+    return $('.finishRow')?.scrollIntoView()
+  }
+  if (k === 'showCards' || k === 'muckCards')
+    return send('disclose', { number: +x, show: k === 'showCards' })
   if (k === 'hosts') return hostPanel()
   if (k === 'role') return rolePanel(x)
   if (k === 'pause') return send('pause', { paused: !r.paused })
@@ -1181,7 +1375,7 @@ async function click(action) {
   if (k === 'invite' && !x)
     return popup(
       'Invite friends',
-      `<small>Room code</small><h2>${r.code}</h2><input readonly value="${location.origin}${entry}#t/${r.code}">${btn('copy', 'Copy invite link', 'Copy', 'green wide')}
+      `<small>Room code</small><h2>${r.invite}</h2><input readonly value="${location.origin}/games/ddpoker/${r.invite}">${btn('copy', 'Copy invite link', 'Copy', 'green wide')}
  ${u.friends.map((p) => `<div class="row">${esc(p.name)}${btn('invite:' + p.id, 'Invite', '', 'outline')}</div>`).join('')}`,
     )
   if (k === 'copy') {
@@ -1298,21 +1492,8 @@ async function click(action) {
       'Undealt cards',
       cards((await api('rabbit', { code: r.code })).rabbit) + '<p>The result stays the same.</p>',
     )
-  if (k === 'result')
-    return popup(
-      'Hand #' + h.number,
-      h.players
-        .filter((p) => !p.fold && h.showdown)
-        .map((p) => `<div class="row entry">${esc(p.name)}${cards(p.cards)}</div>`)
-        .join('') +
-        h.results
-          .map(
-            (w) =>
-              `<div class="row"><div>${esc(w.name)}<small>${esc(w.label)}</small></div><b>+${fmt(w.amount)}</b></div>`,
-          )
-          .join('') +
-        btn('log', 'View ledger', 'History', 'outline'),
-    )
+  if (k === 'result') return resultPanel(h)
+  if (k === 'zoom') return zoomCards(h)
   if (
     ['kick', 'transfer', 'close', 'block'].includes(k) &&
     !confirm(
@@ -1393,8 +1574,9 @@ document.addEventListener('submit', (e) => {
       return openRoom(d.code)
     }
     if (k === 'joinCode') {
-      const key = a.code.trim().toUpperCase().split('/').pop()
-      if (!/^[A-F0-9]{12}$/.test(key)) throw Error('Enter a 12-character code or link.')
+      const key = a.code.trim().toUpperCase().replace(/\/$/, '').split('/').pop()
+      if (!/^(?:[A-Z0-9]{5}|[A-F0-9]{12})$/.test(key))
+        throw Error('Enter a five-character room code or invitation link.')
       return openRoom(key)
     }
     if (k === 'raise')
@@ -1481,6 +1663,13 @@ async function sync() {
       if (JSON.stringify(d) !== JSON.stringify(r)) {
         r = d
         table()
+      }
+    } else if (page === 'Leaderboard' && d.me && u.id === d.me.id) {
+      home(d)
+      const next = await api('leaderboard', { page: ladder?.page || 0 })
+      if (ver === rev && page === 'Leaderboard' && JSON.stringify(next) !== JSON.stringify(ladder)) {
+        ladder = next
+        renderPage()
       }
     } else if (JSON.stringify(d) !== JSON.stringify(H)) {
       home(d)

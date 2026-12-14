@@ -315,6 +315,7 @@ export function act(r, id, a, now = Date.now()) {
     move(p, v - p.put)
     h.step = Math.max(h.step, v - h.bet)
     h.bet = v
+    if (h.stage === 3) h.riverAggressor = p.id
   } else check(false, 'Unknown action.')
   p.acted = h.bet
   if (!p.stack) p.last += ' · All in'
@@ -325,6 +326,7 @@ function finish(r, now) {
   const h = r.hand,
     live = standing(h),
     players = h.players
+  const allIn = live.some((p) => !p.stack)
   const boards = [h.board, ...(r.cfg.double || h.twice ? [h.second] : [])]
   const scores =
     live.length > 1 ? boards.map((b) => new Map(live.map((p) => [p, evaluate(p.cards, b)]))) : []
@@ -388,6 +390,20 @@ function finish(r, now) {
     throw Error('Balance error')
   h.done = true
   h.showdown = live.length > 1
+  // All live hands at an all-in showdown. Otherwise the final aggressor
+  // (first live seat after the button on a checked river) and each pot winner table.
+  const first = h.riverAggressor || order.find((p) => !p.fold)?.id
+  for (const p of players) {
+    if (p.fold) p.disclosure = 'mucked'
+    else if (
+      h.showdown &&
+      (allIn || p.id === first || h.results.some((w) => w.id === p.id && !w.refund))
+    )
+      p.disclosure = 'required'
+    else p.disclosure = 'hidden'
+  }
+  if (players.some((p) => p.disclosure === 'hidden' && !r.seats.find((s) => s.id === p.id)?.bot))
+    h.showUntil = now + 5000
   h.deadline = 0
   h.end = now
   h.street = h.showdown ? 'Showdown' : 'Result'
@@ -407,6 +423,16 @@ export function botAction(h) {
   return { type, number: h.number, turn: h.turn, amount: l.min }
 }
 // Projection is the only way a hand leaves the server. Never expose deck order.
+export function disclose(h, id, number, show) {
+  const p = h?.players.find((p) => p.id === id)
+  check(
+    h?.done && number === h.number && p?.disclosure === 'hidden' && typeof show === 'boolean',
+    'This hand cannot be shown or mucked.',
+  )
+  p.disclosure = show ? 'shown' : 'mucked'
+  note(h, p.name + (show ? ' showed their hand' : ' mucked'))
+}
+
 export function view(h, id) {
   if (!h) return null
   const { deck, botAt, players, ...pub } = h
@@ -416,7 +442,13 @@ export function view(h, id) {
     limits: limits(h),
     players: players.map(({ cards, ...p }) => ({
       ...p,
-      cards: p.id === id || (h.showdown && !p.fold) ? cards : cards.map(() => null),
+      cards:
+        p.id === id ||
+        (h.done &&
+          !p.fold &&
+          (p.disclosure === 'required' || p.disclosure === 'shown' || (!p.disclosure && h.showdown)))
+          ? cards
+          : cards.map(() => null),
     })),
   }
 }

@@ -6,6 +6,23 @@ A free multiplayer poker lounge for play chips. Chips have no cash value. There 
 
 The code is publicly visible for inspection. All rights to original code, brand and artwork are reserved. No reuse license is granted.
 
+## Invitations and player records
+
+Share the link from **Invite friends**, for example `https://ddcompanion.com/games/ddpoker/A7K3M`. The code combines five random letters and digits. The lobby accepts the link or the code. Invitations open the game, keep the room selection through sign-in, and respect room passwords, club membership and seat approval. Older links still work. Short codes are easy to share and should be treated as public identifiers. Use approval and a password for private games.
+
+[Grand leaderboard](https://ddcompanion.com/games/DDPoker#leaderboard) is public. It shows rank, alias, skill level, result count and rating. Players can opt in to using their username via **Profile**. The monthly public tournament list is a separate opt-in feature. In **Statistics**, each player can review private results, placement history, achievements and rating changes. A recovery key can be generated in **Profile**. Store it privately before you lose access.
+
+- Every player starts at 1,000. Each completed tournament contributes one finish, including private events. Each regular hand counts separately by net chips, with equal finishes sharing a place. This keeps a host's buy-in and stack edits outside the score calculation.
+- Each result is compared with every other human in that game using their starting Elo ratings. The average difference between actual and expected outcomes is multiplied by 40 in tournaments or 8 in a regular hand and rounded. A tie is half a win. Bot-only practice contributes to personal results and leaves ratings unchanged.
+- Skill is provisional before five rated games, then Bronze below 1,000, Silver from 1,000, Gold from 1,100, Platinum from 1,200 and Diamond from 1,350. These are entertainment ratings. Private play, repeated opponents and small samples can affect them.
+- Existing archived hands and completed tournaments are imported once. An unfinished tournament earns its rating only when it ends.
+
+## What other players see
+
+At an all-in showdown every live hand is tabled. In other contested showdowns, the final river aggressor shows first, or the first live seat left of the dealer on a checked river. All pot winners show, including side and split pots. Other live players can show or muck. When everyone else folds, the winner can keep their cards private. Folded hands stay hidden. The house rules follow [Poker TDA rules 13–19](https://www.pokertda.com/view-poker-tda-rules/) with automated tabling and settlement.
+
+**Show cards** reveals the entire hand to the table and to players reviewing the replay. **Muck** keeps it private. Doing nothing also keeps optional cards private. Tap your cards or the board to enlarge them.
+
 ## Tournaments
 
 Choose **Tournaments → New tournament**. Select the maximum number of players and seats per table. Multi-table events support up to 100 players and 3–10 seats per table. A two-seat heads-up freezeout is also available through Create Table with a two-player field. Invite players and resolve requests, then choose **Start tournament**.

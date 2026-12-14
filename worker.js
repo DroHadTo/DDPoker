@@ -107,7 +107,7 @@ export class Lounge extends DurableObject {
     }
   }
   webSocketMessage(ws, data) {
-    if (typeof data !== 'string' || !/^([A-F0-9]{12})?$/.test(data))
+    if (typeof data !== 'string' || !/^(?:[A-Z0-9]{5}|[A-F0-9]{12})?$/.test(data))
       return ws.close(1008, 'Invalid subscription')
     const { sid } = ws.deserializeAttachment()
     ws.serializeAttachment({ sid, code: this.service.canSubscribe(sid, data) ? data : '' })
@@ -174,6 +174,7 @@ const assets = {
   '/art/gary.gif': 'image/gif',
   '/art/salon.png': 'image/png',
   '/art/lounge.png': 'image/png',
+  '/art/ddpoker.jpeg': 'image/jpeg',
   '/art/poker.png': 'image/png',
 }
 async function asset(path, env, ctx) {
@@ -195,7 +196,9 @@ async function asset(path, env, ctx) {
     headers: {
       ...headers,
       'Content-Type': assets[path],
-      'Cross-Origin-Resource-Policy': path === '/art/poker.png' ? 'cross-origin' : 'same-origin',
+      'Cross-Origin-Resource-Policy': ['/art/poker.png', '/art/ddpoker.jpeg'].includes(path)
+        ? 'cross-origin'
+        : 'same-origin',
       'Cache-Control': path.startsWith('/art/') ? 'public, max-age=86400' : 'no-cache',
     },
   })
@@ -206,6 +209,17 @@ export default {
     if (url.protocol !== 'https:') return new Response('HTTPS required', { status: 400 })
     const site = url.hostname === 'ddcompanion.com' || url.hostname === 'www.ddcompanion.com'
     if (site) {
+      const invite = url.pathname.match(/^\/games\/ddpoker(?:\/([a-z0-9]{5}))?\/?$/i)
+      if (invite && (invite[1] || url.pathname.startsWith('/games/ddpoker'))) {
+        return new Response(null, {
+          status: 302,
+          headers: {
+            Location: canonical + (invite[1] ? '#t/' + invite[1].toUpperCase() : ''),
+            'Cache-Control': 'no-store',
+            'Referrer-Policy': 'no-referrer',
+          },
+        })
+      }
       if (url.pathname !== base && !url.pathname.startsWith(base + '/'))
         return json({ error: 'Not found' }, 404)
       if (url.hostname !== 'ddcompanion.com' || url.pathname === base + '/') {

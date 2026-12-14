@@ -18,18 +18,18 @@ test('Release manifest contains source and approved assets only', (t) => {
   }
   assert.ok(files.length > 15)
   const allowed =
-    /^(?:\.gitignore|[A-Za-z0-9_-]+\.(?:md|js|txt)|Start DDPoker\.cmd|package\.json|test\/(?:support\.js|[\w-]+\.test\.js)|public\/(?:app\.js|call\.js|icons\.js|index\.html|style\.css|art\/(?:poker\.png|salon\.png|lounge\.png|gary\.gif)))$/
+    /^(?:\.gitignore|[A-Za-z0-9_-]+\.(?:md|js|txt)|Start DDPoker\.cmd|package\.json|test\/(?:support\.js|[\w-]+\.test\.js)|public\/(?:app\.js|call\.js|icons\.js|index\.html|style\.css|art\/(?:ddpoker\.jpeg|poker\.png|salon\.png|lounge\.png|gary\.gif)))$/
   for (const file of files) {
     assert.match(file, allowed)
     const data = readFileSync(file)
     if (file.startsWith('public/art/')) {
-      assert.ok(
-        ['GIF8', '89504e47'].includes(
-          data.subarray(0, 4).toString('hex') === '89504e47'
-            ? '89504e47'
-            : data.subarray(0, 4).toString(),
-        ),
-      )
+      const prefix = data.subarray(0, 4)
+      const signature = file.endsWith('.gif')
+        ? '47494638'
+        : file.endsWith('.jpeg')
+          ? 'ffd8ffe0'
+          : '89504e47'
+      assert.equal(prefix.toString('hex'), signature)
       assert.ok(createHash('sha256').update(data).digest('hex').length === 64)
       continue
     }

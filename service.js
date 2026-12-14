@@ -1,6 +1,6 @@
-import { randomBytes, timingSafeEqual, createHash } from 'node:crypto'
+import { randomInt, randomBytes, timingSafeEqual, createHash } from 'node:crypto'
 import { Buffer } from 'node:buffer'
-import { check, act, start, vote, botAction, view, limits } from './engine.js'
+import { check, disclose, act, start, vote, botAction, view, limits } from './engine.js'
 import {
   capacity,
   tableFor,
@@ -14,7 +14,18 @@ import {
 import { hosting, isStaff } from './hosting.js'
 import { allow, cleanJpeg } from './privacy.js'
 
-export const schema = `CREATE TABLE IF NOT EXISTS store(k TEXT PRIMARY KEY, value TEXT);
+import {
+  resultSchema,
+  restoreResults,
+  ringResult,
+  tournamentResult,
+  career,
+  level,
+  badges,
+  leaderboard,
+} from './ratings.js'
+export const schema = `${resultSchema}
+CREATE TABLE IF NOT EXISTS store(k TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE IF NOT EXISTS accounts(id TEXT PRIMARY KEY, salt TEXT, hash BLOB, pic BLOB);
 CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, id TEXT, expiry INTEGER);
 CREATE TABLE IF NOT EXISTS hands(room TEXT, num INTEGER, data TEXT, PRIMARY KEY(room,num));
@@ -54,6 +65,38 @@ export function buildService(db, pass, signal, secure = false, moderatorId = '')
       }
     }
     if (get("SELECT value FROM store WHERE k='game'")) run("DELETE FROM store WHERE k='game'")
+  }
+  function shortCode() {
+    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
+    for (let i = 0; i < 100; i++) {
+      const code = Array.from({ length: 5 }, () => chars[randomInt(chars.length)]).join('')
+      if (
+        /[A-Z]/.test(code) &&
+        /\d/.test(code) &&
+        !Object.hasOwn(state.rooms, code) &&
+        !aliases.has(code)
+      )
+        return code
+    }
+    throw Error('Room codes temporarily unavailable')
+  }
+  const aliases = new Map()
+  function restoreAliases() {
+    aliases.clear()
+    for (const room of Object.values(state.rooms)) if (room.invite) aliases.set(room.invite, room.code)
+  }
+  restoreAliases()
+  if (!get("SELECT value FROM store WHERE k='career-v1'")) {
+    db.atomic(() => {
+      restoreResults(db, state)
+      for (const room of Object.values(state.rooms))
+        if (!room.closed && room.code.length > 5 && !room.invite) {
+          room.invite = shortCode()
+          aliases.set(room.invite, room.code)
+        }
+      save()
+      run("INSERT INTO store(k,value) VALUES('career-v1','1')")
+    })
   }
   const uid = (n = 8) => randomBytes(n).toString('hex').toUpperCase()
   const sha = (x) => createHash('sha256').update(x).digest('hex')
@@ -204,6 +247,7 @@ export function buildService(db, pass, signal, secure = false, moderatorId = '')
     return {
       code: r.code,
       cfg: r.cfg,
+      invite: r.invite || r.code,
       host: r.host,
       owner: player(r.host).name,
       seats: r.tables ? r.seats.filter((p) => p.stack).length : r.seats.length,
@@ -215,6 +259,14 @@ export function buildService(db, pass, signal, secure = false, moderatorId = '')
       started: r.started,
       closed: r.closed,
     }
+  }
+  function waitingForShow(t) {
+    return (
+      t.hand?.showUntil > Date.now() &&
+      t.hand.players.some(
+        (p) => p.disclosure === 'hidden' && t.seats.some((s) => s.id === p.id && !s.bot),
+      )
+    )
   }
   function roomView(r, u) {
     const id = u.id
@@ -239,6 +291,7 @@ export function buildService(db, pass, signal, secure = false, moderatorId = '')
     return {
       ...base,
       hosting: roles.view(r, id),
+      waitUntil: waitingForShow(t) ? t.hand.showUntil : undefined,
       hand: view(t.hand, id),
       event: r.cfg.tourney ? eventView(r, id) : undefined,
       chat: (t.chat || []).filter((m) => !u.blocked.includes(m.from)),
@@ -279,6 +332,8 @@ export function buildService(db, pass, signal, secure = false, moderatorId = '')
           : undefined,
       me: {
         ...u,
+        skill: level(u.career),
+        achievements: badges(u),
         moderator: u.id === moderatorId,
         friends: u.friends.map(player),
         requests: u.requests.map(player),
@@ -295,6 +350,7 @@ export function buildService(db, pass, signal, secure = false, moderatorId = '')
     const h = r.hand
     if (!h?.done || r.saved === h.number) return
     r.saved = h.number
+    if (!r.cfg.tourney) ringResult(db, state.users, r.code, h)
     const compact = { ...h, deck: [] }
     run('INSERT INTO hands VALUES(?,?,?)', r.code, h.number, JSON.stringify(compact))
     for (const p of h.players) {
@@ -406,6 +462,8 @@ export function buildService(db, pass, signal, secure = false, moderatorId = '')
           sharePic: a.sharePic === true,
           sharePresence: false,
           rankPublic: false,
+          career: career(),
+          showRankName: false,
           pic: '',
           friends: [],
           requests: [],
@@ -466,10 +524,12 @@ export function buildService(db, pass, signal, secure = false, moderatorId = '')
         user.id,
       )
       run('DELETE FROM sessions WHERE id=?', user.id)
+      roles.signedOut(user.id)
       run('DELETE FROM keys WHERE id=?', user.id)
       for (const group of calls.values()) group.delete(user.id)
       return { me: null }
     }
+    if (op === 'leaderboard') return leaderboard(state.users, u, a.page)
     if (!u && op === 'home') return { me: null }
     check(u, 'Sign in again.')
     const id = u.id
@@ -493,6 +553,14 @@ export function buildService(db, pass, signal, secure = false, moderatorId = '')
     }
     if (op === 'home') return home(u)
     if (['callStart', 'callPoll', 'callEnd', 'signal'].includes(op)) return call(a, u, sid)
+    if (op === 'finishes') {
+      const offset = Number.isSafeInteger(a.page) && a.page >= 0 && a.page < 1000000 ? a.page * 25 : 0
+      return db
+        .prepare(
+          'SELECT num,place,field,delta,rating,ended FROM finishes WHERE id=? ORDER BY ended DESC,rowid DESC LIMIT 25 OFFSET ?',
+        )
+        .all(id, offset)
+    }
     if (op === 'history')
       return db
         .prepare('SELECT row FROM history WHERE id=? ORDER BY rowid DESC LIMIT 200')
@@ -518,6 +586,7 @@ export function buildService(db, pass, signal, secure = false, moderatorId = '')
       u.sharePic = a.sharePic === true
       u.sharePresence = a.sharePresence === true
       u.rankPublic = a.rankPublic === true
+      u.showRankName = a.showRankName === true
       u.name = name
       u.bio = text(a.bio, 150)
       avatar(u, a.pic)
@@ -617,7 +686,7 @@ export function buildService(db, pass, signal, secure = false, moderatorId = '')
           club.post = ''
         }
       }
-      for (const table of ['keys', 'accounts', 'sessions', 'history'])
+      for (const table of ['keys', 'accounts', 'sessions', 'history', 'finishes'])
         run('DELETE FROM ' + table + ' WHERE id=?', id)
       run('DELETE FROM entities WHERE kind=? AND id=?', 'users', id)
       delete state.users[id]
@@ -667,7 +736,7 @@ export function buildService(db, pass, signal, secure = false, moderatorId = '')
     if (op === 'create') {
       check(!a.club || typeof a.club === 'string', 'Invalid club.')
       const c = cfg(a),
-        code = uid(6)
+        code = shortCode()
       if (a.club) {
         check(own(state.clubs, a.club)?.people.includes(id), 'Join this club first.')
         c.public = false
@@ -698,6 +767,13 @@ export function buildService(db, pass, signal, secure = false, moderatorId = '')
     }
     check(typeof a.code === 'string', 'Invalid room.')
     const r = own(state.rooms, a.code)
+    if (
+      (!r || r.closed || (!r.cfg.public && !member(r, id) && !r.pending.some((q) => q.id === id))) &&
+      ['room', 'join', 'observe'].includes(op)
+    ) {
+      allow(attempts, req.socket.remoteAddress, 'discovery')
+      allow(attempts, id, 'discovery')
+    }
     check(r && !r.closed && !r.kicked.includes(id), 'This room is unavailable. Check your invite.')
     const c = r.cfg,
       host = r.host === id,
@@ -796,6 +872,15 @@ export function buildService(db, pass, signal, secure = false, moderatorId = '')
     } else if (op === 'vote') {
       check(a.number === r.hand?.number, 'This vote has ended.')
       vote(r, id, a.yes === true)
+    } else if (op === 'disclose') {
+      check(member(r, id), 'Not seated.')
+      disclose(t.hand, id, a.number, a.show)
+      run(
+        'UPDATE hands SET data=? WHERE room=? AND num=?',
+        JSON.stringify({ ...t.hand, deck: [] }),
+        r.code,
+        t.hand.number,
+      )
     } else if (op === 'act') {
       check(!t.hand?.deadline || Date.now() < t.hand.deadline, 'Time expired.')
       act(t, id, a)
@@ -808,6 +893,7 @@ export function buildService(db, pass, signal, secure = false, moderatorId = '')
         complete(r)
         return roomView(r, u)
       }
+      check(!waitingForShow(r), 'Give players a moment to show or muck.')
       if (r.paused && r.started && r.pauseAt) r.started += Date.now() - r.pauseAt
       r.paused = false
       r.pauseAt = 0
@@ -823,7 +909,13 @@ export function buildService(db, pass, signal, secure = false, moderatorId = '')
         r.started += Date.now() - r.pauseAt
         r.pauseAt = 0
       }
-      if (!r.paused && !live(r) && r.started && c.auto && !r.champion) r.nextAt = Date.now() + 1200
+      if (!r.paused && !live(r) && r.started && c.auto && !r.champion)
+        r.nextAt = Math.max(
+          Date.now() + 1200,
+          ...activeTables(r)
+            .filter(waitingForShow)
+            .map((t) => t.hand.showUntil),
+        )
     } else if (op === 'away') {
       check(me && !c.tourney, 'Only in ring games.')
       me.away = !me.away
@@ -903,6 +995,7 @@ export function buildService(db, pass, signal, secure = false, moderatorId = '')
   function complete(r) {
     if (!settleRound(r) || !r.champion) return
     roles.finish(r)
+    tournamentResult(db, state.users, r)
     if (!r.ranked) return
     for (const { id, place } of r.places) {
       const p = state.users[id]
@@ -926,6 +1019,7 @@ export function buildService(db, pass, signal, secure = false, moderatorId = '')
     } catch (e) {
       cache.clear()
       state = read()
+      restoreAliases()
       roles.load()
       throw e
     }
@@ -1000,7 +1094,9 @@ export function buildService(db, pass, signal, secure = false, moderatorId = '')
     return get('SELECT pic FROM accounts WHERE id=?', id)?.pic
   }
   function prepare(a, req) {
+    if (typeof a.code === 'string' && aliases.has(a.code)) a.code = aliases.get(a.code)
     const addr = req.socket.remoteAddress
+    if (a.op === 'leaderboard') allow(attempts, addr, 'board')
     const auth = ['register', 'login', 'reset', 'recovery', 'deleteProfile'].includes(a.op)
     allow(attempts, addr, auth ? 'auth' : a.op === 'join' || a.op === 'observe' ? 'join' : 'request')
     if (auth) {
@@ -1020,6 +1116,8 @@ export function buildService(db, pass, signal, secure = false, moderatorId = '')
   }
   const readonly = [
     'home',
+    'leaderboard',
+    'finishes',
     'room',
     'history',
     'replay',
@@ -1054,7 +1152,10 @@ export function buildService(db, pass, signal, secure = false, moderatorId = '')
       }
       return result
     }
-    return commit(fn, ['act', 'vote', 'chat', 'deal', 'pause'].includes(a.op) ? a.code : null)
+    return commit(
+      fn,
+      ['act', 'vote', 'chat', 'deal', 'pause', 'disclose'].includes(a.op) ? a.code : null,
+    )
   }
   function canSubscribe(sid, code) {
     const row = get('SELECT id FROM sessions WHERE token=? AND expiry>?', sid, Date.now())

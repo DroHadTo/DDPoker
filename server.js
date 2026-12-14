@@ -52,6 +52,7 @@ const publicFiles = new Map(
     'app.js',
     'call.js',
     'style.css',
+    'art/ddpoker.jpeg',
     'art/poker.png',
     'art/salon.png',
     'art/gary.gif',
@@ -60,6 +61,7 @@ const publicFiles = new Map(
 )
 const types = {
   png: 'image/png',
+  jpeg: 'image/jpeg',
   gif: 'image/gif',
   html: 'text/html; charset=utf-8',
   css: 'text/css',
@@ -70,6 +72,14 @@ const server = createServer(async (req, res) => {
   for (const [k, v] of Object.entries(headers)) res.setHeader(k, v)
   try {
     const rawPath = req.url.split('?')[0]
+    const invite = rawPath.match(/^\/games\/ddpoker(?:\/([a-z0-9]{5}))?\/?$/i)
+    if (invite && (invite[1] || rawPath.startsWith('/games/ddpoker'))) {
+      res.writeHead(302, {
+        Location: '/games/DDPoker' + (invite[1] ? '#t/' + invite[1].toUpperCase() : ''),
+        'Cache-Control': 'no-store',
+      })
+      return res.end()
+    }
     const path = rawPath.replace(/^\/games\/DDPoker(?=\/|$)/, '') || '/'
     if (req.method === 'GET') {
       if (path === '/stream' && session(req).u) {

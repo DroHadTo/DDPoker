@@ -117,6 +117,10 @@ test('Real API · registration, private access, duplicate play, restart, showdow
   await assert.rejects(third('replay', { code, number: 1 }), /No access/)
   assert.equal((await two('history')).length, 1)
   assert.equal((await one('replay', { code, number: 1 })).board.length, 5)
+  for (const p of h.players.filter((x) => x.disclosure === 'hidden')) {
+    const player = p.id === a.id ? one : two
+    await player('disclose', { code, number: h.number, show: false })
+  }
   await one('deal', { code })
   h = (await two('room', { code })).hand
   const who = h.players[h.actor].id === a.id ? one : two

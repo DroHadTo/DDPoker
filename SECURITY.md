@@ -2,13 +2,15 @@
 
 Keep all player databases, browser data, secrets, logs, operator settings and test output outside source control. Deploy static files only from the published asset list. Never give a browser the full server state. Only the server evaluates hands, grants seats and enforces turns.
 
-Table members see usernames, stacks, actions, shared chat and showdown cards. Account bios, personal notes and unrevealed cards are excluded from other players' views. A profile photo, online status and ranking are opt-in. The default avatar is Gary. Use a password and host approval for private games. A room link is an invitation. Do not publish it.
+Table members see usernames, stacks, actions, shared chat and showdown cards. Account bios, personal notes and unrevealed cards are excluded from other players' views. A profile photo, online status, seasonal listing and using your username on the grand leaderboard are opt-in. The all-time board includes all players by random public alias, with aggregate game count, level, rating and rank. It excludes account IDs, photos, bios, direct messages, private notes, cards and individual match results. Changes to a rating can still be observed. Other players see your username during play. The default avatar is Gary. Use a password and host approval for private games. A five-character room code is an invitation, not a secret. The service rate-limits discovery attempts. Do not publish it.
 
 The public game runs at https://ddcompanion.com/games/DDPoker. The poker session cookie is Secure, HttpOnly, host-only and scoped to /games/DDPoker. The Worker forwards only the poker cookie to the game service. The rest of DDCompanion shares this origin and must be trusted. Existing players from the old address sign in again with the same accounts.
 
 Tournament check-ins record player IDs and timestamps for host succession. The server clears these records on completion or closure. Only the host absence countdown and role changes are shown in the room. A user's private check-in history is never part of the room view.
 
-Sessions use random, expiring cookies. Passwords, recovery keys and session identifiers have separate verifiers. Generate a one-time recovery key under Profile and keep it offline. Recovery invalidates other sessions. Do not post credentials, player data or recovery keys in GitHub issues. Use private vulnerability reporting when available.
+Sessions use random cookies with a 30-day lifetime. Players can revoke other sessions in Profile. Signing out does not erase the account. Passwords, recovery keys and session identifiers have separate verifiers. Generate a one-time recovery key under Profile and keep it offline. Recovery invalidates other sessions. Do not post credentials, player data or recovery keys in GitHub issues. Use private vulnerability reporting when available.
+
+A voluntary reveal is visible in the table and its replay. Folded and mucked cards remain private to their owner in player views. Account deletion removes the private results and public leaderboard entry. Past hands can retain usernames and server-side hand records.
 
 The service stores messages, hand histories and reports for play and moderation. They are accessible to the operator. No end-to-end encryption is provided for chat. Optional WebRTC calls may disclose your network address to participants. Do not join calls with people you do not trust.
 

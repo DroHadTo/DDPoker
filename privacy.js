@@ -19,7 +19,7 @@ export function allow(map, ip, category) {
   const count = !item || item.until <= now ? { until: now + 60000, n: 0 } : item
   map.set(key, count)
   check(
-    ++count.n <= { auth: 30, join: 60, message: 45, request: 1800 }[category],
+    ++count.n <= { auth: 30, join: 60, discovery: 24, board: 120, message: 45, request: 1800 }[category],
     'Try again in one minute.',
   )
 }
