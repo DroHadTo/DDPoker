@@ -1,10 +1,19 @@
-import {randomBytes,timingSafeEqual,createHash} from 'node:crypto'
-import {Buffer} from 'node:buffer'
-import {check,act,start,vote,botAction,view,limits} from './engine.js'
-import {capacity,tableFor,activeTables,running,startEvent,dealRound,settleRound,eventView} from './tournament.js'
-import {allow,validJpeg} from './privacy.js'
+import { randomBytes, timingSafeEqual, createHash } from 'node:crypto'
+import { Buffer } from 'node:buffer'
+import { check, act, start, vote, botAction, view, limits } from './engine.js'
+import {
+  capacity,
+  tableFor,
+  activeTables,
+  running,
+  startEvent,
+  dealRound,
+  settleRound,
+  eventView,
+} from './tournament.js'
+import { allow, cleanJpeg } from './privacy.js'
 
-export const schema=`CREATE TABLE IF NOT EXISTS store(k TEXT PRIMARY KEY, value TEXT);
+export const schema = `CREATE TABLE IF NOT EXISTS store(k TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE IF NOT EXISTS accounts(id TEXT PRIMARY KEY, salt TEXT, hash BLOB, pic BLOB);
 CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, id TEXT, expiry INTEGER);
 CREATE TABLE IF NOT EXISTS hands(room TEXT, num INTEGER, data TEXT, PRIMARY KEY(room,num));
@@ -13,540 +22,1010 @@ CREATE INDEX IF NOT EXISTS user_hands ON history(id);
 CREATE TABLE IF NOT EXISTS entities(kind TEXT, id TEXT, body TEXT, PRIMARY KEY(kind,id));
 CREATE TABLE IF NOT EXISTS keys(id TEXT PRIMARY KEY, hash TEXT);`
 
-export function buildService(db,pass,signal,secure=false){
-const get=(sql,...a)=>db.prepare(sql).get(...a)
-const run=(sql,...a)=>db.prepare(sql).run(...a)
-function read(){
-  const old=get("SELECT value FROM store WHERE k='game'")
-  const data=old?JSON.parse(old.value):{users:{},rooms:{},clubs:{},reports:[]}
-  for(const {kind,id,body} of db.prepare('SELECT * FROM entities').all()){
-    if(kind==='reports')data.reports=JSON.parse(body)
-    else data[kind][id]=JSON.parse(body)
-  }
-  for(const r of Object.values(data.rooms))if(r.tables)r.seats=r.tables.flatMap(t=>t.seats)
-  return data
-}
-let state=read()
-let cache=new Map()
-function save(){
-  for(const kind of ['users','rooms','clubs','reports']){
-    for(const [id,value] of Object.entries(kind==='reports'?{all:state.reports}:state[kind])){
-      const body=JSON.stringify(value)
-      if(cache.get(kind+id)===body)continue
-      run('INSERT OR REPLACE INTO entities VALUES(?,?,?)',kind,id,body)
-      cache.set(kind+id,body)
+export function buildService(db, pass, signal, secure = false, moderatorId = '') {
+  const get = (sql, ...a) => db.prepare(sql).get(...a)
+  const run = (sql, ...a) => db.prepare(sql).run(...a)
+  function read() {
+    const old = get("SELECT value FROM store WHERE k='game'")
+    const data = old ? JSON.parse(old.value) : { users: {}, rooms: {}, clubs: {}, reports: [] }
+    for (const { kind, id, body } of db.prepare('SELECT * FROM entities').all()) {
+      if (kind === 'reports') data.reports = JSON.parse(body)
+      else data[kind][id] = JSON.parse(body)
     }
+    for (const r of Object.values(data.rooms)) if (r.tables) r.seats = r.tables.flatMap((t) => t.seats)
+    return data
   }
-  if(get("SELECT value FROM store WHERE k='game'"))run("DELETE FROM store WHERE k='game'")
-}
-const uid=(n=8)=>randomBytes(n).toString('hex').toUpperCase()
-const sha=x=>createHash('sha256').update(x).digest('hex')
-const valid=(v,min,max)=>Number.isSafeInteger(v)&&v>=min&&v<=max
-function text(v,max,min=0){
-  check(typeof v==='string'&&v.trim().length>=min&&v.trim().length<=max,'Please check the length of your entry.')
-  return v.trim().replace(/[\x00-\x1F\u202A-\u202E]/g,' ')
-}
-function username(n,id){
-  check(typeof n==='string'&&/^[a-zA-Z0-9_]{3,18}$/.test(n),'Use 3 to 18 letters, numbers or underscores.')
-  check(!Object.values(state.users).some(u=>u.name.toLowerCase()===n.toLowerCase()&&u.id!==id),'That username is taken.')
-  return n
-}
-function avatar(u,pic){
-  if(pic===undefined)return
-  check(pic===null||typeof pic==='string','Invalid image.')
-  const b=pic?Buffer.from(pic,'base64'):null
-  if(b)check(validJpeg(b),'Use a smaller photo.')
-  run('UPDATE accounts SET pic=? WHERE id=?',b,u.id);u.pic=b?uid(16):''
-}
-const online=new Map()
-const here=id=>Date.now()-(online.get(id)||0)<18000
-function player(id){
-  const u=state.users[id]
-  return u?{id,name:u.name,pic:u.sharePic?u.pic:'',online:u.sharePresence?here(id):undefined}:{id,name:'Practice',bot:true}
-}
-function notify(id,message,code=''){
-  const u=state.users[id];if(!u)return
-  u.alerts.unshift({message,code,at:Date.now()});u.alerts.length=Math.min(30,u.alerts.length)
-}
-function cfg(a){
-  const c={name:text(a.name,30,1),game:a.game}
-  check(['nlh','plo','hilo'].includes(a.game),'Select a game.')
-  for(const [key,max,min] of [['size',10,2],['sb',50000,1],['bb',100000,2],['stack',10000000,2],['clock',600,0],['bank',300,0],['ante',100000,0],['bomb',100,0],['level',120,1],['min',10000000,0],['max',10000000,0]]){
-    check(valid(a[key],min,max),'Check '+key+' in table settings.');c[key]=a[key]
-  }
-  check(c.sb<c.bb&&c.stack>=c.bb&&c.ante<c.stack,'The small blind must be below the big blind. Check the stack and ante.')
-  check(!c.clock||c.clock>=5,'Choose at least 5 seconds or 0 for no timer.')
-  for(const k of ['approval','public','auto','double','straddle','tourney','rabbit','bounty','twice','observe'])c[k]=!!a[k]
-  check(!c.twice||(!c.tourney&&!c.double),'Run it twice requires a single-board ring game.')
-  check(!c.bounty||c.game==='nlh'&&!c.tourney,'The 7-2 bounty requires a Hold’em ring game.')
-  if(c.tourney){
-    c.field=a.field??c.size
-    check(valid(c.field,c.size,100)&&(c.size>=3||c.field===2),'Choose 3–10 seats for multi-table play and up to 100 entries.')
-    c.min=c.max=c.stack;c.auto=true;c.clock||=30}
-  c.min||=c.stack;c.max||=c.stack
-  check(c.min>=c.bb&&c.min<=c.stack&&c.max>=c.stack,'The stack must be within the buy-in range and the minimum at least one big blind.')
-  return c
-}
-const live=running
-const own=(o,k)=>Object.hasOwn(o,k)?o[k]:null
-const member=(r,id)=>r.host===id||r.seats.some(p=>p.id===id)||r.access.includes(id)
-const canSee=(r,id)=>!r.kicked.includes(id)&&(member(r,id)||r.cfg.public||r.club&&state.clubs[r.club]?.people.includes(id))
-function seat(r,id,name,pos,amount,bot=false){
-  check(!r.seats.some(p=>p.id===id||p.pos===pos),'That seat is taken. Select another seat.')
-  check(!r.cfg.tourney||!r.started,'Registration has closed.')
-  check(valid(pos,0,capacity(r)-1),'No open seat.')
-  const p={id,name,pos,stack:amount,bank:r.cfg.bank,bot,away:false}
-  r.seats.push(p)
-  const row=r.ledger[id]||={id,name,input:0,out:0}
-  row.input+=amount
-  r.pending=r.pending.filter(q=>q.id!==id)
-  if(r.host!==id)notify(id,'You have a seat at '+r.cfg.name,r.code)
-}
-function leave(r,p){
-  check(p,'Seat unavailable.')
-  check(!r.tables,'Tournament entries are locked.');check(!live(r)||!r.hand.players.some(x=>x.id===p.id),'Finish the current hand before leaving your seat.')
-  check(!r.cfg.tourney||!r.started||!p.stack||r.champion,'A tournament seat stays active until elimination.')
-  r.ledger[p.id].out+=p.stack
-  r.seats=r.seats.filter(x=>x!==p)
-  if(calls.has(r.code))calls.get(r.code).delete(p.id)
-  if(r.host!==p.id)r.access=r.access.filter(x=>x!==p.id)
-  if(!r.cfg.approval&&r.pending.length&&!r.cfg.tourney){
-    const q=r.pending[0]
-    seat(r,q.id,player(q.id).name,p.pos,q.stack)
-    if(!r.access.includes(q.id))r.access.push(q.id)
-  }
-  if(r.pending.length)notify(r.pending[0].id,'A seat opened at '+r.cfg.name,r.code)
-}
-function summary(r,id){
-  return {code:r.code,cfg:r.cfg,host:r.host,owner:player(r.host).name,seats:r.tables?r.seats.filter(p=>p.stack).length:r.seats.length,club:state.clubs[r.club]?.people.includes(id)?r.club:'',
-    locked:!!r.lock,mine:member(r,id),sat:r.seats.some(p=>p.id===id&&(!r.tables||p.stack)),champion:r.champion,started:r.started,closed:r.closed}
-}
-function roomView(r,u){
-  const id=u.id
-  const full=member(r,id),t=tableFor(r,id)
-  const base={...summary(r,id),count:r.count,paused:r.paused,nextAt:r.nextAt,hasAccess:full,
-    pending:r.pending.filter(p=>r.host===id||p.id===id).map(p=>({...p,...player(p.id)})),
-    seats:(full?t.seats:r.seats).map(p=>full?{...p,pic:player(p.id).pic,online:p.bot||player(p.id).online}:{pos:p.pos})}
-  if(!full)return base
-  return {...base,hand:view(t.hand,id),event:r.cfg.tourney?eventView(r,id):undefined,
-    chat:(t.chat||[]).filter(m=>!u.blocked.includes(m.from)),ledger:Object.values(r.ledger)}
-}
-function season(){return new Date().toISOString().slice(0,7)}
-function home(u){
-  const id=u.id
-  const rooms=Object.values(state.rooms).filter(r=>!r.closed&&canSee(r,id)).map(r=>summary(r,id)).reverse()
-  const ranking=Object.values(state.users).filter(p=>p.rankPublic&&p.season===season()&&p.points)
-    .sort((a,b)=>b.points-a.points).slice(0,50).map(p=>({name:p.name,points:p.points}))
-  return {season:season(),ranking,suspended:u.moderator?Object.values(state.users).filter(p=>p.suspended).map(p=>({id:p.id,name:p.name})):undefined,reports:u.moderator?state.reports.map(p=>({target:p.target,who:player(p.target).name,at:p.at,msg:p.msg})):undefined,me:{...u,friends:u.friends.map(player),requests:u.requests.map(player),blocked:u.blocked.map(player)},rooms,
-    clubs:Object.values(state.clubs).filter(c=>c.people.includes(id)).map(c=>({...c,people:c.people.map(player)})),
-    online:Object.keys(state.users).filter(here).length}
-}
-function archive(r){
-  const h=r.hand
-  if(!h?.done||r.saved===h.number)return
-  r.saved=h.number
-  const compact={...h,deck:[]}
-  run('INSERT INTO hands VALUES(?,?,?)',r.code,h.number,JSON.stringify(compact))
-  for(const p of h.players){
-    const u=state.users[p.id]; if(!u)continue
-    const net=p.stack-p.initial
-    const won=h.results.some(x=>x.id===p.id&&!x.refund)
-    u.stats.hands++;u.stats.net+=net;if(won)u.stats.wins++
-    u.stats.best=Math.max(u.stats.best,net)
-    run('INSERT INTO history VALUES(?,?,?,?)',u.id,r.code,h.number,JSON.stringify({code:r.code,name:r.cfg.name,game:h.game,number:h.number,end:h.end,net,won,cards:p.cards,board:h.board}))
-  }
-  for(const p of [...r.seats])if(p.exit&&!r.cfg.tourney)leave(r,p)
-  if(r.champion)r.nextAt=0
-}
-function session(req){
-  const prefix=secure?'__Host-ddsession=':'ddsession='
-  const token=(req.headers.cookie||'').split(';').map(c=>c.trim()).find(c=>c.startsWith(prefix))?.slice(prefix.length)
-  const sid=sha(token||'')
-  return {sid,u:state.users[get('SELECT id FROM sessions WHERE token=? AND expiry>?',sid,Date.now())?.id]}
-}
-// Call signalling is ephemeral. Only participants explicitly in this table call exchange offers.
-const calls=new Map()
-function call(a,u,sid){
-  const r=own(state.rooms,a.code)
-  check(r&&!r.closed&&member(r,u.id)&&!r.kicked.includes(u.id),'This room is unavailable.')
-  if(!calls.has(r.code))calls.set(r.code,new Map())
-  const group=calls.get(r.code)
-  check(!r.cfg.tourney&&r.seats.some(p=>p.id===u.id),'Calls require a ring game seat.')
-  for(const [id,peer] of group){
-    if(peer.until<Date.now()||r.kicked.includes(id)||!r.seats.some(p=>p.id===id))group.delete(id)
-  }
-  if(a.op==='callStart'){
-    check(!r.seats.some(p=>state.users[p.id]?.blocked.includes(u.id)||u.blocked.includes(p.id)),'A block prevents joining this call.')
-    check(r.seats.some(s=>s.id===u.id),'Take a seat before joining the call.')
-    group.set(u.id,{sid,inbox:[],instance:uid(),until:Date.now()+12000})
-  }
-  const me=group.get(u.id)
-  check(me?.sid===sid,'Call disconnected.')
-  if(a.op==='callEnd'){group.delete(u.id);return true}
-  if(a.op==='signal'){
-    const other=group.get(a.to)
-    check(!u.blocked.includes(a.to)&&!state.users[a.to]?.blocked.includes(u.id),'Peer unavailable.')
-    check(other&&other!==me&&other.inbox.length<80,'Peer left.')
-    check(a.packet&&JSON.stringify(a.packet).length<50000,'Invalid signal.')
-    other.inbox.push({from:u.id,instance:me.instance,packet:a.packet});return true
-  }
-  me.until=Date.now()+12000
-  return {members:[...group].filter(([id])=>id!==u.id).map(([id,p])=>({id,instance:p.instance,name:player(id).name})),signals:me.inbox.splice(0)}
-}
-const attempts=new Map()
-function handler(a,req,res){
-  const {sid,u}=session(req)
-  const op=a.op
-  if(op==='login'||op==='register'){
-    const n=text(a.name,18,3)
-    check(typeof a.password==='string'&&a.password.length>=8&&a.password.length<=128,'Use 8 to 128 characters for your password.')
-    let who
-    if(op==='register'){
-      const id=uid(),salt=req.salt||uid(16)
-      who=state.users[id]={id,name:username(n),bio:'',sharePic:a.sharePic===true,sharePresence:false,rankPublic:false,pic:'',friends:[],requests:[],alerts:[],blocked:[],inbox:[],notes:{},stats:{hands:0,net:0,wins:0,best:0}}
-      run('INSERT INTO accounts VALUES(?,?,?,NULL)',id,salt,req.digest||pass(a.password,salt))
-      avatar(who,a.pic)
-    }else{
-      who=Object.values(state.users).find(v=>v.name.toLowerCase()===n.toLowerCase())
-      const auth=who&&get('SELECT * FROM accounts WHERE id=?',who.id)
-      const digest=req.digest||pass(a.password,auth?.salt||uid())
-      check(auth&&(!req.salt||req.salt===auth.salt)&&timingSafeEqual(digest,Buffer.from(auth.hash)),'Check your username and password.')
-    }
-    run('DELETE FROM sessions WHERE expiry<=?',Date.now())
-    check(!who.suspended,'Account suspended.')
-    const token=uid(32)
-    run('INSERT INTO sessions VALUES(?,?,?)',sha(token),who.id,Date.now()+2592000000)
-    res.setHeader('Set-Cookie',(secure?'__Host-':'')+'ddsession='+token+'; HttpOnly; SameSite=Lax; Path=/; Max-Age=2592000'+(secure?'; Secure':''))
-    online.set(who.id,Date.now())
-    return home(who)
-  }
-  if(op==='reset'){
-    const user=Object.values(state.users).find(v=>v.name.toLowerCase()===String(a.name).toLowerCase())
-    check(user&&typeof a.key==='string'&&get('SELECT hash FROM keys WHERE id=?',user.id)?.hash===sha(a.key.trim().toUpperCase()),'Check the recovery details.')
-    check(typeof a.password==='string'&&a.password.length>=8&&a.password.length<=128,'Choose an 8–128 character password.')
-    const salt=req.salt||uid(16)
-    run('UPDATE accounts SET salt=?, hash=? WHERE id=?',salt,req.digest||pass(a.password,salt),user.id)
-    run('DELETE FROM sessions WHERE id=?',user.id)
-    run('DELETE FROM keys WHERE id=?',user.id)
-    return {me:null}
-  }
-  if(!u&&op==='home')return {me:null}
-  check(u,'Sign in again.')
-  const id=u.id
-  check(!u.suspended,'Account suspended.')
-  online.set(id,Date.now())
-  if(op==='logout'){
-    for(const group of calls.values())if(group.get(id)?.sid===sid)group.delete(id)
-    res.setHeader('Set-Cookie',(secure?'__Host-':'')+'ddsession=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0'+(secure?'; Secure':''))
-    run('DELETE FROM sessions WHERE token=?',sid);online.delete(id);return {me:null}}
-  if(op==='home')return home(u)
-  if(['callStart','callPoll','callEnd','signal'].includes(op))return call(a,u,sid)
-  if(op==='history')return db.prepare('SELECT row FROM history WHERE id=? ORDER BY rowid DESC LIMIT 200').all(id).map(x=>JSON.parse(x.row))
-  if(op==='replay'){
-    check(get('SELECT id FROM history WHERE id=? AND room=? AND num=?',id,a.code,a.number),'No access to this replay.')
-    return view(JSON.parse(get('SELECT data FROM hands WHERE room=? AND num=?',a.code,a.number).data),id)
-  }
-  if(op==='profile'){
-    const name=username(a.name,id)
-    if(name!==u.name)check(!Object.values(state.rooms).some(r=>!r.closed&&r.seats.some(p=>p.id===id)),'Leave active seats before changing your name.')
-    u.sharePic=a.sharePic===true;u.sharePresence=a.sharePresence===true;u.rankPublic=a.rankPublic===true
-    u.name=name;u.bio=text(a.bio,150);avatar(u,a.pic)
-    return home(u)
-  }
-  if(op==='sessions'){for(const group of calls.values())if(group.get(id)?.sid!==sid)group.delete(id);run('DELETE FROM sessions WHERE id=? AND token<>?',id,sid);return home(u)}
-  if(op==='recovery'){
-    check(req.confirmed,"Confirm your password.")
-    const key=uid(20)
-    run('INSERT OR REPLACE INTO keys VALUES(?,?)',id,sha(key))
-    return {key}
-  }
-  if(op==='clear'){u.alerts=[];return home(u)}
-  if(op==='friend'){
-    const v=Object.values(state.users).find(x=>x.name.toLowerCase()===String(a.name).toLowerCase())
-    check(v&&v!==u&&!v.blocked.includes(id)&&!u.blocked.includes(v.id),'Player unavailable.')
-    check(!u.friends.includes(v.id)&&!v.requests.includes(id),'Already connected or requested.')
-    if(u.requests.includes(v.id)){
-      u.friends.push(v.id);v.friends.push(id);u.requests=u.requests.filter(x=>x!==v.id)
-      notify(v.id,u.name+' accepted your request.')
-    }else{v.requests.push(id);notify(v.id,u.name+' sent a friend request.')}
-    return home(u)
-  }
-  if(['dm','block','unblock','report','note','decline'].includes(op)){
-    const v=own(state.users,a.id)
-    check(v&&v!==u,'Player unavailable.')
-    if(op==='dm'){
-      check(u.friends.includes(v.id)&&!v.blocked.includes(id),'Friends only.')
-      const m={from:id,to:v.id,msg:text(a.msg,300,1),at:Date.now()}
-      for(const t of [u,v]){t.inbox.push(m);t.inbox=t.inbox.slice(-150)}
-      notify(v.id,'Message from '+u.name)
-    }else if(op==='report'){
-      check(state.reports.filter(r=>r.id===id&&r.at>Date.now()-86400000).length<10,'Daily report limit reached.')
-      state.reports.push({id,target:v.id,at:Date.now(),msg:text(a.msg,300,1)})
-    }
-    else if(op==='note')u.notes[v.id]=text(a.msg,300)
-    else if(op==='decline')u.requests=u.requests.filter(x=>x!==v.id)
-    else if(op==='unblock')u.blocked=u.blocked.filter(x=>x!==v.id)
-    else {
-      if(!u.blocked.includes(v.id))u.blocked.push(v.id)
-      for(const group of calls.values())if(group.has(id)&&group.has(v.id))group.delete(id)
-      for(const t of [u,v])for(const k of ['friends','requests'])t[k]=t[k].filter(x=>x!==(t===u?v.id:id))
-    }
-    return home(u)
-  }
-  if(op==='moderate'){
-    check(u.moderator===true,'Moderator only.')
-    const target=own(state.users,a.id)
-    check(target&&!target.moderator,'Invalid player.')
-    check(['ban','resolve','reinstate'].includes(a.action),'Invalid action.')
-    if(a.action==='ban'){
-      target.suspended=true
-      run('DELETE FROM sessions WHERE id=?',target.id)
-      for(const r of Object.values(state.rooms)){
-        if(r.host===target.id&&!r.started)r.closed=true
-        r.chat=r.chat.filter(m=>m.from!==target.id)
-        for(const t of r.tables||[])t.chat=(t.chat||[]).filter(m=>m.from!==target.id)
+  let state = read()
+  let cache = new Map()
+  function save() {
+    for (const kind of ['users', 'rooms', 'clubs', 'reports']) {
+      for (const [id, value] of Object.entries(
+        kind === 'reports' ? { all: state.reports } : state[kind],
+      )) {
+        const body = JSON.stringify(value)
+        if (cache.get(kind + id) === body) continue
+        run('INSERT OR REPLACE INTO entities VALUES(?,?,?)', kind, id, body)
+        cache.set(kind + id, body)
       }
     }
-    if(a.action==='reinstate'){target.suspended=false;return home(u)}
-    state.reports=state.reports.filter(p=>p.target!==target.id)
-    return home(u)
+    if (get("SELECT value FROM store WHERE k='game'")) run("DELETE FROM store WHERE k='game'")
   }
-  if(op==='club'){
-    check(Object.values(state.clubs).filter(c=>c.host===id).length<10,'Club limit reached.')
-    const key=uid(8)
-    state.clubs[key]={key,name:text(a.name,32,1),host:id,people:[id],post:''}
-    return home(u)
+  const uid = (n = 8) => randomBytes(n).toString('hex').toUpperCase()
+  const sha = (x) => createHash('sha256').update(x).digest('hex')
+  const valid = (v, min, max) => Number.isSafeInteger(v) && v >= min && v <= max
+  function text(v, max, min = 0) {
+    check(
+      typeof v === 'string' && v.trim().length >= min && v.trim().length <= max,
+      'Please check the length of your entry.',
+    )
+    return v.trim().replace(/[\x00-\x1F\u202A-\u202E]/g, ' ')
   }
-  if(op==='joinClub'||op==='announce'){
-    const club=own(state.clubs,a.key)
-    check(club,'Check the club code.')
-    if(op==='announce'){check(club.host===id,'Owner only.');club.post=text(a.msg,300)}
-    else if(!club.people.includes(id))club.people.push(id)
-    return home(u)
+  function username(n, id) {
+    check(
+      typeof n === 'string' && /^[a-zA-Z0-9_]{3,18}$/.test(n),
+      'Use 3 to 18 letters, numbers or underscores.',
+    )
+    check(
+      !Object.values(state.users).some((u) => u.name.toLowerCase() === n.toLowerCase() && u.id !== id),
+      'That username is taken.',
+    )
+    return n
   }
-  if(op==='create'){
-    check(!a.club||typeof a.club==='string','Invalid club.')
-    const c=cfg(a),code=uid(6)
-    if(a.club){check(own(state.clubs,a.club)?.people.includes(id),'Join this club first.');c.public=false}
-    check(Object.values(state.rooms).filter(r=>r.host===id&&!r.closed).length<30,'Close an unused table first.')
-    const r=state.rooms[code]={code,cfg:c,club:a.club||'',host:id,access:[id],chat:[],seats:[],pending:[],count:0,kicked:[],ledger:{},closed:false}
-    if(a.password)r.lock=pass(text(a.password,50,4),code).toString('hex')
-    seat(r,id,u.name,0,c.stack)
-    return roomView(r,u)
+  function avatar(u, pic) {
+    if (pic === undefined) return
+    check(pic === null || typeof pic === 'string', 'Invalid image.')
+    const b = pic ? cleanJpeg(Buffer.from(pic, 'base64')) : null
+    run('UPDATE accounts SET pic=? WHERE id=?', b, u.id)
+    u.pic = b ? uid(16) : ''
   }
-  check(typeof a.code==='string','Invalid room.')
-  const r=own(state.rooms,a.code)
-  check(r&&!r.closed&&!r.kicked.includes(id),'This room is unavailable. Check your invite.')
-  const c=r.cfg,host=r.host===id,me=r.seats.find(p=>p.id===id),t=tableFor(r,id),cap=capacity(r)
-  check(!r.club||state.clubs[r.club]?.people.includes(id),'Join this club first.')
-  const admin=()=>check(host,'Host only.')
-  const target=()=>{const p=r.seats.find(s=>s.id===a.id);check(p,'Seat unavailable.');return p}
-  if(op==='room')return roomView(r,u)
-  if(op==='observe'||op==='join')check(!u.blocked.includes(r.host)&&!state.users[r.host].blocked.includes(id),'This room is unavailable.')
-  if(op==='observe'){
-    check(c.observe,'Spectators are disabled.')
-    check(!r.lock||member(r,id)||pass(text(a.password,50),r.code).toString('hex')===r.lock,'Incorrect room password.')
-    if(!r.access.includes(id))r.access.push(id)
-    return roomView(r,u)
+  const online = new Map()
+  const here = (id) => Date.now() - (online.get(id) || 0) < 18000
+  function player(id) {
+    const u = state.users[id]
+    return u
+      ? {
+          id,
+          name: u.name,
+          pic: u.sharePic ? u.pic : '',
+          online: u.sharePresence ? here(id) : undefined,
+        }
+      : { id, name: 'Practice', bot: true }
   }
-  if(op==='join'){
-    check(!me&&!r.pending.some(p=>p.id===id),'You already have a seat or request.')
-    check(!c.tourney||!r.started,'Tournament is underway.')
-    check(!r.lock||member(r,id)||pass(text(a.password,50),r.code).toString('hex')===r.lock,'Incorrect room password.')
-    check(valid(a.stack,c.min,c.max),'Check the buy-in limits.')
-    check(!c.tourney||r.seats.length<cap,'Tournament full.')
-    const pos=r.seats.length===cap?-1:c.tourney?Array.from({length:cap},(_,i)=>i).find(i=>!r.seats.some(p=>p.pos===i)):a.pos
-    check(pos!==-1||r.seats.length===cap,'Choose an open seat.')
-    check(pos===-1||valid(pos,0,cap-1)&&!r.seats.some(s=>s.pos===pos),'Select an open seat.')
-    if(pos===-1||!host&&c.approval){
-      r.pending.push({id,pos,stack:a.stack})
-      notify(r.host,u.name+' requested a seat at '+c.name,r.code)
-    }else{
-      seat(r,id,u.name,pos,a.stack);if(!r.access.includes(id))r.access.push(id)
+  function notify(id, message, code = '') {
+    const u = state.users[id]
+    if (!u) return
+    u.alerts.unshift({ message, code, at: Date.now() })
+    u.alerts.length = Math.min(30, u.alerts.length)
+  }
+  function cfg(a) {
+    const c = { name: text(a.name, 30, 1), game: a.game }
+    check(['nlh', 'plo', 'hilo'].includes(a.game), 'Select a game.')
+    for (const [key, max, min] of [
+      ['size', 10, 2],
+      ['sb', 50000, 1],
+      ['bb', 100000, 2],
+      ['stack', 10000000, 2],
+      ['clock', 600, 0],
+      ['bank', 300, 0],
+      ['ante', 100000, 0],
+      ['bomb', 100, 0],
+      ['level', 120, 1],
+      ['min', 10000000, 0],
+      ['max', 10000000, 0],
+    ]) {
+      check(valid(a[key], min, max), 'Check ' + key + ' in table settings.')
+      c[key] = a[key]
     }
-    return roomView(r,u)
-  }
-  if(op==='cancel'){r.pending=r.pending.filter(q=>q.id!==id);return roomView(r,u)}
-  check(member(r,id),'Request a seat first.')
-  if(op==='invite'){
-    check(u.friends.includes(a.id),'Friends only.');notify(a.id,u.name+' invited you to '+c.name,r.code)
-  }else if(op==='approve'||op==='deny'){
-    admin()
-    const q=r.pending.find(p=>p.id===a.id)
-    check(q,'Request withdrawn.')
-    if(op==='approve'){
-      let pos=q.pos
-      if(pos<0||r.seats.some(p=>p.pos===pos))pos=Array.from({length:cap},(_,i)=>i).find(i=>!r.seats.some(p=>p.pos===i))
-      check(pos!==undefined,'No open seat.')
-      seat(r,q.id,player(q.id).name,pos,q.stack)
-      if(!r.access.includes(q.id))r.access.push(q.id)
-    }else{
-      r.pending=r.pending.filter(p=>p!==q);notify(q.id,'Seat declined at '+c.name)
+    check(
+      c.sb < c.bb && c.stack >= c.bb && c.ante < c.stack,
+      'The small blind must be below the big blind. Check the stack and ante.',
+    )
+    check(!c.clock || c.clock >= 5, 'Choose at least 5 seconds or 0 for no timer.')
+    for (const k of [
+      'approval',
+      'public',
+      'auto',
+      'double',
+      'straddle',
+      'tourney',
+      'rabbit',
+      'bounty',
+      'twice',
+      'observe',
+    ])
+      c[k] = !!a[k]
+    check(!c.twice || (!c.tourney && !c.double), 'Run it twice requires a single-board ring game.')
+    check(!c.bounty || (c.game === 'nlh' && !c.tourney), 'The 7-2 bounty requires a Hold’em ring game.')
+    if (c.tourney) {
+      c.field = a.field ?? c.size
+      check(
+        valid(c.field, c.size, 100) && (c.size >= 3 || c.field === 2),
+        'Choose 3–10 seats for multi-table play and up to 100 entries.',
+      )
+      c.min = c.max = c.stack
+      c.auto = true
+      c.clock ||= 30
     }
-  }else if(op==='bot'){
-    admin()
-    check(!c.tourney||!r.started,'Registration has closed.')
-    const pos=Array.from({length:cap},(_,i)=>i).find(i=>!r.seats.some(p=>p.pos===i))
-    check(pos!==undefined,'Table full.')
-    seat(r,'bot'+uid(4),'Bot '+(pos+1),pos,c.stack,true)
-  }else if(op==='chat'){
-    t.chat||=[];t.chat.push({from:id,name:u.name,msg:text(a.msg,250,1),at:Date.now()})
-    t.chat=t.chat.slice(-100)
-  }else if(op==='vote'){
-    check(a.number===r.hand?.number,'This vote has ended.');vote(r,id,a.yes===true)
-  }else if(op==='act'){
-    check(!t.hand?.deadline||Date.now()<t.hand.deadline,'Time expired.')
-    act(t,id,a)
-  }else if(op==='deal'){
-    admin();check(!r.champion,'Tournament complete.')
-    if(c.tourney){
-      startEvent(r)
-      for(const desk of r.tables)archive(desk)
-      complete(r)
-      return roomView(r,u)
+    c.min ||= c.stack
+    c.max ||= c.stack
+    check(
+      c.min >= c.bb && c.min <= c.stack && c.max >= c.stack,
+      'The stack must be within the buy-in range and the minimum at least one big blind.',
+    )
+    return c
+  }
+  const live = running
+  const own = (o, k) => (Object.hasOwn(o, k) ? o[k] : null)
+  const member = (r, id) => r.host === id || r.seats.some((p) => p.id === id) || r.access.includes(id)
+  const canSee = (r, id) =>
+    !r.kicked.includes(id) &&
+    (member(r, id) || r.cfg.public || (r.club && state.clubs[r.club]?.people.includes(id)))
+  function seat(r, id, name, pos, amount, bot = false) {
+    check(!r.seats.some((p) => p.id === id || p.pos === pos), 'That seat is taken. Select another seat.')
+    check(!r.cfg.tourney || !r.started, 'Registration has closed.')
+    check(valid(pos, 0, capacity(r) - 1), 'No open seat.')
+    const p = { id, name, pos, stack: amount, bank: r.cfg.bank, bot, away: false }
+    r.seats.push(p)
+    const row = (r.ledger[id] ||= { id, name, input: 0, out: 0 })
+    row.input += amount
+    r.pending = r.pending.filter((q) => q.id !== id)
+    if (r.host !== id) notify(id, 'You have a seat at ' + r.cfg.name, r.code)
+  }
+  function leave(r, p) {
+    check(p, 'Seat unavailable.')
+    check(!r.tables, 'Tournament entries are locked.')
+    check(
+      !live(r) || !r.hand.players.some((x) => x.id === p.id),
+      'Finish the current hand before leaving your seat.',
+    )
+    check(
+      !r.cfg.tourney || !r.started || !p.stack || r.champion,
+      'A tournament seat stays active until elimination.',
+    )
+    r.ledger[p.id].out += p.stack
+    r.seats = r.seats.filter((x) => x !== p)
+    if (calls.has(r.code)) calls.get(r.code).delete(p.id)
+    if (r.host !== p.id) r.access = r.access.filter((x) => x !== p.id)
+    if (!r.cfg.approval && r.pending.length && !r.cfg.tourney) {
+      const q = r.pending[0]
+      seat(r, q.id, player(q.id).name, p.pos, q.stack)
+      if (!r.access.includes(q.id)) r.access.push(q.id)
     }
-    if(r.paused&&r.started&&r.pauseAt)r.started+=Date.now()-r.pauseAt
-    r.paused=false;r.pauseAt=0;start(r)
-  }else if(op==='pause'){
-    admin();check(!c.tourney||r.started&&!r.champion,'Tournament is not running.');r.paused=!r.paused;r.nextAt=r.paused?0:r.nextAt
-    if(r.paused)r.pauseAt=Date.now()
-    else if(r.pauseAt&&r.started){r.started+=Date.now()-r.pauseAt;r.pauseAt=0}
-    if(!r.paused&&!live(r)&&r.started&&c.auto&&!r.champion)r.nextAt=Date.now()+1200
-  }else if(op==='away'){
-    check(me&&!c.tourney,'Only in ring games.');me.away=!me.away
-  }else if(op==='leave'){
-    check(!r.tables,'Tournament entries are locked.');check(me,'No seat.')
-    if(live(r)&&t.hand?.players.some(p=>p.id===id)){
-      check(!c.tourney,'Finish the tournament first.');me.exit=!me.exit
-    }else leave(r,me)
-  }else if(op==='refill'){
-    check(me&&!c.tourney&&!live(r)&&me.stack<c.stack,'Refill between hands, below the starting stack.')
-    if(host||!c.approval){r.ledger[id].input+=c.stack-me.stack;me.stack=c.stack}
-    else {me.request=true;notify(r.host,u.name+' requested a refill.',r.code)}
-  }else if(op==='stack'){
-    admin();const p=target()
-    check(!live(r)&&!c.tourney&&valid(a.amount,0,10000000),'Adjust stacks between hands in ring games.')
-    const v=a.amount-p.stack;r.ledger[p.id][v<0?'out':'input']+=Math.abs(v);p.stack=a.amount;p.request=false
-    r.chat.push({from:id,name:'Host',msg:p.name+' stack set to '+p.stack})
-  }else if(op==='kick'||op==='transfer'){
-    admin();check(!r.tables,'Registration has closed.');const p=target();check(p.id!==id,'Choose another player.')
-    if(op==='transfer'){check(!p.bot,'Choose a human player.');r.host=p.id;notify(p.id,'You now host '+c.name,r.code)}
-    else {leave(r,p);r.kicked.push(p.id)}
-  }else if(op==='configure'){
-    admin();check(!live(r)&&!c.tourney,'Change rules between hands.')
-    r.cfg=cfg({...c,sb:a.sb,bb:a.bb,clock:a.clock,auto:a.auto,approval:a.approval})
-    if(!r.cfg.auto)r.nextAt=0
-    r.chat.push({from:id,name:'Host',msg:'Updated rules · Blinds '+a.sb+'/'+a.bb})
-  }else if(op==='rabbit'){
-    check(me&&c.rabbit&&t.hand?.done&&!t.hand.showdown,'Unavailable.')
-    return {rabbit:t.hand.deck.slice(0,5-t.hand.board.length)}
-  }else if(op==='close'){
-    admin();check(!live(r)&&(!r.tables||r.champion),'Finish play first.')
-    for(const s of r.seats)r.ledger[s.id].out+=s.stack
-    r.closed=true;r.seats=[];delete r.tables;delete r.hand;calls.delete(r.code);return {closed:true}
-  }else check(false,'Unknown request.')
-  archive(t);complete(r)
-  return roomView(r,u)
-}
-function complete(r){
-  if(!settleRound(r)||!r.champion||!r.ranked)return
-  for(const {id,place} of r.places){
-    const p=state.users[id]
-    if(!p)continue
-    if(p.season!==season()){p.season=season();p.points=0}
-    p.points+=r.order.length-place+(place===1?5:0)
+    if (r.pending.length) notify(r.pending[0].id, 'A seat opened at ' + r.cfg.name, r.code)
   }
-}
-function commit(fn,scope){
-  try{
-    const result=db.atomic(()=>{const result=fn();save();return result})
-    signal(scope)
-    return result
-  }catch(e){cache.clear();state=read();throw e}
-}
-function due(t){
-  const h=t.hand
-  if(!h||h.done)return Infinity
-  if(h.vote)return h.deadline
-  const s=t.seats.find(x=>x.id===h.players[h.actor].id)
-  return Math.min(h.deadline||Infinity,(s.bot||s.away||s.exit)?h.botAt:Infinity)
-}
-function nextAlarm(){
-  let next=Infinity
-  for(const r of Object.values(state.rooms)){
-    if(r.closed||r.champion)continue
-    next=Math.min(next,r.nextAt||Infinity,...activeTables(r).map(due))
+  function summary(r, id) {
+    return {
+      code: r.code,
+      cfg: r.cfg,
+      host: r.host,
+      owner: player(r.host).name,
+      seats: r.tables ? r.seats.filter((p) => p.stack).length : r.seats.length,
+      club: state.clubs[r.club]?.people.includes(id) ? r.club : '',
+      locked: !!r.lock,
+      mine: member(r, id),
+      sat: r.seats.some((p) => p.id === id && (!r.tables || p.stack)),
+      champion: r.champion,
+      started: r.started,
+      closed: r.closed,
+    }
   }
-  return next
-}
-function tick(){
-  const now=Date.now()
-  for(const r of Object.values(state.rooms)){
-    if(r.closed||r.champion)continue
-    if(!live(r)){
-      if(r.nextAt&&now>=r.nextAt)commit(()=>{
-        r.nextAt=0
-        if(r.tables&&!r.paused){
-          dealRound(r,now)
-          for(const t of r.tables)archive(t)
+  function roomView(r, u) {
+    const id = u.id
+    const full = member(r, id),
+      t = tableFor(r, id)
+    const base = {
+      ...summary(r, id),
+      count: r.count,
+      paused: r.paused,
+      nextAt: r.nextAt,
+      hasAccess: full,
+      pending: r.pending
+        .filter((p) => r.host === id || p.id === id)
+        .map((p) => ({ ...p, ...player(p.id) })),
+      seats: (full ? t.seats : r.seats).map((p) =>
+        full
+          ? { ...p, pic: p.id === id ? u.pic : player(p.id).pic, online: p.bot || player(p.id).online }
+          : { pos: p.pos },
+      ),
+    }
+    if (!full) return base
+    return {
+      ...base,
+      hand: view(t.hand, id),
+      event: r.cfg.tourney ? eventView(r, id) : undefined,
+      chat: (t.chat || []).filter((m) => !u.blocked.includes(m.from)),
+      ledger: Object.values(r.ledger),
+    }
+  }
+  function season() {
+    return new Date().toISOString().slice(0, 7)
+  }
+  function home(u) {
+    const id = u.id
+    const rooms = Object.values(state.rooms)
+      .filter((r) => !r.closed && canSee(r, id))
+      .map((r) => summary(r, id))
+      .reverse()
+    const ranking = Object.values(state.users)
+      .filter((p) => p.rankPublic && p.season === season() && p.points)
+      .sort((a, b) => b.points - a.points)
+      .slice(0, 50)
+      .map((p) => ({ name: p.name, points: p.points }))
+    return {
+      season: season(),
+      ranking,
+      suspended:
+        u.id === moderatorId
+          ? Object.values(state.users)
+              .filter((p) => p.suspended)
+              .map((p) => ({ id: p.id, name: p.name }))
+          : undefined,
+      reports:
+        u.id === moderatorId
+          ? state.reports.map((p) => ({
+              target: p.target,
+              who: player(p.target).name,
+              at: p.at,
+              msg: p.msg,
+            }))
+          : undefined,
+      me: {
+        ...u,
+        moderator: u.id === moderatorId,
+        friends: u.friends.map(player),
+        requests: u.requests.map(player),
+        blocked: u.blocked.map(player),
+      },
+      rooms,
+      clubs: Object.values(state.clubs)
+        .filter((c) => c.people.includes(id))
+        .map((c) => ({ ...c, people: c.people.map(player) })),
+      online: Object.keys(state.users).filter(here).length,
+    }
+  }
+  function archive(r) {
+    const h = r.hand
+    if (!h?.done || r.saved === h.number) return
+    r.saved = h.number
+    const compact = { ...h, deck: [] }
+    run('INSERT INTO hands VALUES(?,?,?)', r.code, h.number, JSON.stringify(compact))
+    for (const p of h.players) {
+      const u = state.users[p.id]
+      if (!u) continue
+      const net = p.stack - p.initial
+      const won = h.results.some((x) => x.id === p.id && !x.refund)
+      u.stats.hands++
+      u.stats.net += net
+      if (won) u.stats.wins++
+      u.stats.best = Math.max(u.stats.best, net)
+      run(
+        'INSERT INTO history VALUES(?,?,?,?)',
+        u.id,
+        r.code,
+        h.number,
+        JSON.stringify({
+          code: r.code,
+          name: r.cfg.name,
+          game: h.game,
+          number: h.number,
+          end: h.end,
+          net,
+          won,
+          cards: p.cards,
+          board: h.board,
+        }),
+      )
+    }
+    for (const p of [...r.seats]) if (p.exit && !r.cfg.tourney) leave(r, p)
+    if (r.champion) r.nextAt = 0
+  }
+  function session(req) {
+    const prefix = secure ? '__Host-ddsession=' : 'ddsession='
+    const token = (req.headers.cookie || '')
+      .split(';')
+      .map((c) => c.trim())
+      .find((c) => c.startsWith(prefix))
+      ?.slice(prefix.length)
+    const sid = sha(token || '')
+    return {
+      sid,
+      u: state.users[get('SELECT id FROM sessions WHERE token=? AND expiry>?', sid, Date.now())?.id],
+    }
+  }
+  // Call signalling is ephemeral. Only participants explicitly in this table call exchange offers.
+  const calls = new Map()
+  function call(a, u, sid) {
+    const r = own(state.rooms, a.code)
+    check(r && !r.closed && member(r, u.id) && !r.kicked.includes(u.id), 'This room is unavailable.')
+    if (!calls.has(r.code)) calls.set(r.code, new Map())
+    const group = calls.get(r.code)
+    check(!r.cfg.tourney && r.seats.some((p) => p.id === u.id), 'Calls require a ring game seat.')
+    for (const [id, peer] of group) {
+      if (peer.until < Date.now() || r.kicked.includes(id) || !r.seats.some((p) => p.id === id))
+        group.delete(id)
+    }
+    if (a.op === 'callStart') {
+      check(
+        !r.seats.some((p) => state.users[p.id]?.blocked.includes(u.id) || u.blocked.includes(p.id)),
+        'A block prevents joining this call.',
+      )
+      check(
+        r.seats.some((s) => s.id === u.id),
+        'Take a seat before joining the call.',
+      )
+      group.set(u.id, { sid, inbox: [], instance: uid(), until: Date.now() + 12000 })
+    }
+    const me = group.get(u.id)
+    check(me?.sid === sid, 'Call disconnected.')
+    if (a.op === 'callEnd') {
+      group.delete(u.id)
+      return true
+    }
+    if (a.op === 'signal') {
+      const other = group.get(a.to)
+      check(!u.blocked.includes(a.to) && !state.users[a.to]?.blocked.includes(u.id), 'Peer unavailable.')
+      check(other && other !== me && other.inbox.length < 80, 'Peer left.')
+      check(a.packet && JSON.stringify(a.packet).length < 50000, 'Invalid signal.')
+      other.inbox.push({ from: u.id, instance: me.instance, packet: a.packet })
+      return true
+    }
+    me.until = Date.now() + 12000
+    return {
+      members: [...group]
+        .filter(([id]) => id !== u.id)
+        .map(([id, p]) => ({ id, instance: p.instance, name: player(id).name })),
+      signals: me.inbox.splice(0),
+    }
+  }
+  const attempts = new Map()
+  function handler(a, req, res) {
+    const { sid, u } = session(req)
+    const op = a.op
+    if (op === 'login' || op === 'register') {
+      const n = text(a.name, 18, 3)
+      check(
+        typeof a.password === 'string' && a.password.length >= 8 && a.password.length <= 128,
+        'Use 8 to 128 characters for your password.',
+      )
+      let who
+      if (op === 'register') {
+        const id = uid(),
+          salt = req.salt || uid(16)
+        who = state.users[id] = {
+          id,
+          name: username(n),
+          bio: '',
+          sharePic: a.sharePic === true,
+          sharePresence: false,
+          rankPublic: false,
+          pic: '',
+          friends: [],
+          requests: [],
+          alerts: [],
+          blocked: [],
+          inbox: [],
+          notes: {},
+          stats: { hands: 0, net: 0, wins: 0, best: 0 },
+        }
+        run('INSERT INTO accounts VALUES(?,?,?,NULL)', id, salt, req.digest || pass(a.password, salt))
+        avatar(who, a.pic)
+      } else {
+        who = Object.values(state.users).find((v) => v.name.toLowerCase() === n.toLowerCase())
+        const auth = who && get('SELECT * FROM accounts WHERE id=?', who.id)
+        const digest = req.digest || pass(a.password, auth?.salt || uid())
+        check(
+          auth &&
+            (!req.salt || req.salt === auth.salt) &&
+            timingSafeEqual(digest, Buffer.from(auth.hash)),
+          'Check your username and password.',
+        )
+      }
+      run('DELETE FROM sessions WHERE expiry<=?', Date.now())
+      check(!who.suspended, 'Account suspended.')
+      const token = uid(32)
+      run('INSERT INTO sessions VALUES(?,?,?)', sha(token), who.id, Date.now() + 2592000000)
+      res.setHeader(
+        'Set-Cookie',
+        (secure ? '__Host-' : '') +
+          'ddsession=' +
+          token +
+          '; HttpOnly; SameSite=Lax; Path=/; Max-Age=2592000' +
+          (secure ? '; Secure' : ''),
+      )
+      online.set(who.id, Date.now())
+      return home(who)
+    }
+    if (op === 'reset') {
+      const user = Object.values(state.users).find(
+        (v) => v.name.toLowerCase() === String(a.name).toLowerCase(),
+      )
+      check(
+        user &&
+          typeof a.key === 'string' &&
+          get('SELECT hash FROM keys WHERE id=?', user.id)?.hash === sha(a.key.trim().toUpperCase()),
+        'Check the recovery details.',
+      )
+      check(
+        typeof a.password === 'string' && a.password.length >= 8 && a.password.length <= 128,
+        'Choose an 8–128 character password.',
+      )
+      const salt = req.salt || uid(16)
+      run(
+        'UPDATE accounts SET salt=?, hash=? WHERE id=?',
+        salt,
+        req.digest || pass(a.password, salt),
+        user.id,
+      )
+      run('DELETE FROM sessions WHERE id=?', user.id)
+      run('DELETE FROM keys WHERE id=?', user.id)
+      for (const group of calls.values()) group.delete(user.id)
+      return { me: null }
+    }
+    if (!u && op === 'home') return { me: null }
+    check(u, 'Sign in again.')
+    const id = u.id
+    check(!u.suspended, 'Account suspended.')
+    online.set(id, Date.now())
+    if (op === 'logout') {
+      for (const group of calls.values()) if (group.get(id)?.sid === sid) group.delete(id)
+      res.setHeader(
+        'Set-Cookie',
+        (secure ? '__Host-' : '') +
+          'ddsession=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0' +
+          (secure ? '; Secure' : ''),
+      )
+      run('DELETE FROM sessions WHERE token=?', sid)
+      online.delete(id)
+      return { me: null }
+    }
+    if (op === 'home') return home(u)
+    if (['callStart', 'callPoll', 'callEnd', 'signal'].includes(op)) return call(a, u, sid)
+    if (op === 'history')
+      return db
+        .prepare('SELECT row FROM history WHERE id=? ORDER BY rowid DESC LIMIT 200')
+        .all(id)
+        .map((x) => JSON.parse(x.row))
+    if (op === 'replay') {
+      check(
+        get('SELECT id FROM history WHERE id=? AND room=? AND num=?', id, a.code, a.number),
+        'No access to this replay.',
+      )
+      return view(
+        JSON.parse(get('SELECT data FROM hands WHERE room=? AND num=?', a.code, a.number).data),
+        id,
+      )
+    }
+    if (op === 'profile') {
+      const name = username(a.name, id)
+      if (name !== u.name)
+        check(
+          !Object.values(state.rooms).some((r) => !r.closed && r.seats.some((p) => p.id === id)),
+          'Leave active seats before changing your name.',
+        )
+      u.sharePic = a.sharePic === true
+      u.sharePresence = a.sharePresence === true
+      u.rankPublic = a.rankPublic === true
+      u.name = name
+      u.bio = text(a.bio, 150)
+      avatar(u, a.pic)
+      return home(u)
+    }
+    if (op === 'sessions') {
+      for (const group of calls.values()) if (group.get(id)?.sid !== sid) group.delete(id)
+      run('DELETE FROM sessions WHERE id=? AND token<>?', id, sid)
+      return home(u)
+    }
+    if (op === 'recovery') {
+      check(req.confirmed, 'Confirm your password.')
+      const key = uid(20)
+      run('INSERT OR REPLACE INTO keys VALUES(?,?)', id, sha(key))
+      return { key }
+    }
+    if (op === 'clear') {
+      u.alerts = []
+      return home(u)
+    }
+    if (op === 'friend') {
+      check(u.friends.length < 300, 'Friend limit reached.')
+      const v = Object.values(state.users).find(
+        (x) => x.name.toLowerCase() === String(a.name).toLowerCase(),
+      )
+      check(v && v !== u && !v.blocked.includes(id) && !u.blocked.includes(v.id), 'Player unavailable.')
+      check(v.requests.length < 100 || u.requests.includes(v.id), 'Friend requests full.')
+      check(!u.friends.includes(v.id) && !v.requests.includes(id), 'Already connected or requested.')
+      if (u.requests.includes(v.id)) {
+        u.friends.push(v.id)
+        v.friends.push(id)
+        u.requests = u.requests.filter((x) => x !== v.id)
+        notify(v.id, u.name + ' accepted your request.')
+      } else {
+        v.requests.push(id)
+        notify(v.id, u.name + ' sent a friend request.')
+      }
+      return home(u)
+    }
+    if (['dm', 'block', 'unblock', 'report', 'note', 'decline'].includes(op)) {
+      const v = own(state.users, a.id)
+      check(v && v !== u, 'Player unavailable.')
+      if (op === 'dm') {
+        allow(attempts, id, 'message')
+        check(u.friends.includes(v.id) && !v.blocked.includes(id), 'Friends only.')
+        const m = { from: id, to: v.id, msg: text(a.msg, 300, 1), at: Date.now() }
+        for (const t of [u, v]) {
+          t.inbox.push(m)
+          t.inbox = t.inbox.slice(-150)
+        }
+        notify(v.id, 'Message from ' + u.name)
+      } else if (op === 'report') {
+        check(
+          state.reports.filter((r) => r.id === id && r.at > Date.now() - 86400000).length < 10,
+          'Daily report limit reached.',
+        )
+        state.reports.push({ id, target: v.id, at: Date.now(), msg: text(a.msg, 300, 1) })
+      } else if (op === 'note') u.notes[v.id] = text(a.msg, 300)
+      else if (op === 'decline') u.requests = u.requests.filter((x) => x !== v.id)
+      else if (op === 'unblock') u.blocked = u.blocked.filter((x) => x !== v.id)
+      else {
+        if (!u.blocked.includes(v.id)) u.blocked.push(v.id)
+        for (const group of calls.values()) if (group.has(id) && group.has(v.id)) group.delete(id)
+        for (const t of [u, v])
+          for (const k of ['friends', 'requests']) t[k] = t[k].filter((x) => x !== (t === u ? v.id : id))
+      }
+      return home(u)
+    }
+    if (op === 'deleteProfile') {
+      check(req.confirmed, 'Confirm your password.')
+      check(
+        !Object.values(state.rooms).some(
+          (r) =>
+            !r.closed &&
+            (r.host === id ||
+              r.seats.some((p) => p.id === id && (!r.tables || (!r.champion && p.stack)))),
+        ),
+        'Leave your seats and transfer or close your tables first.',
+      )
+      for (const group of calls.values()) group.delete(id)
+      for (const v of Object.values(state.users)) {
+        v.friends = v.friends.filter((x) => x !== id)
+        v.requests = v.requests.filter((x) => x !== id)
+        v.blocked = v.blocked.filter((x) => x !== id)
+        v.inbox = v.inbox.filter((m) => m.from !== id && m.to !== id)
+      }
+      for (const r of Object.values(state.rooms)) {
+        r.pending = r.pending.filter((q) => q.id !== id)
+        r.access = r.access.filter((x) => x !== id)
+        for (const t of [r, ...(r.tables || [])]) t.chat = (t.chat || []).filter((m) => m.from !== id)
+      }
+      for (const club of Object.values(state.clubs)) {
+        club.people = club.people.filter((p) => p !== id)
+        if (club.host === id) {
+          club.host = club.people[0] || null
+          club.post = ''
+        }
+      }
+      for (const table of ['keys', 'accounts', 'sessions', 'history'])
+        run('DELETE FROM ' + table + ' WHERE id=?', id)
+      run('DELETE FROM entities WHERE kind=? AND id=?', 'users', id)
+      delete state.users[id]
+      online.delete(id)
+      cache.delete('users' + id)
+      return { me: null }
+    }
+    if (op === 'moderate') {
+      check(u.id === moderatorId, 'Moderator only.')
+      const target = own(state.users, a.id)
+      check(target && target.id !== moderatorId, 'Invalid player.')
+      check(['ban', 'resolve', 'reinstate'].includes(a.action), 'Invalid action.')
+      if (a.action === 'ban') {
+        target.suspended = true
+        run('DELETE FROM sessions WHERE id=?', target.id)
+        for (const r of Object.values(state.rooms)) {
+          if (r.host === target.id && !r.started) r.closed = true
+          r.chat = r.chat.filter((m) => m.from !== target.id)
+          for (const t of r.tables || []) t.chat = (t.chat || []).filter((m) => m.from !== target.id)
+        }
+      }
+      if (a.action === 'reinstate') {
+        target.suspended = false
+        return home(u)
+      }
+      state.reports = state.reports.filter((p) => p.target !== target.id)
+      return home(u)
+    }
+    if (op === 'club') {
+      check(Object.values(state.clubs).filter((c) => c.host === id).length < 10, 'Club limit reached.')
+      const key = uid(8)
+      state.clubs[key] = { key, name: text(a.name, 32, 1), host: id, people: [id], post: '' }
+      return home(u)
+    }
+    if (op === 'joinClub' || op === 'announce') {
+      const club = own(state.clubs, a.key)
+      check(club, 'Check the club code.')
+      if (op === 'announce') {
+        check(club.host === id, 'Owner only.')
+        club.post = text(a.msg, 300)
+      } else if (!club.people.includes(id)) club.people.push(id)
+      return home(u)
+    }
+    if (op === 'create') {
+      check(!a.club || typeof a.club === 'string', 'Invalid club.')
+      const c = cfg(a),
+        code = uid(6)
+      if (a.club) {
+        check(own(state.clubs, a.club)?.people.includes(id), 'Join this club first.')
+        c.public = false
+      }
+      check(
+        Object.values(state.rooms).filter((r) => r.host === id && !r.closed).length < 30,
+        'Close an unused table first.',
+      )
+      const r = (state.rooms[code] = {
+        code,
+        cfg: c,
+        club: a.club || '',
+        host: id,
+        access: [id],
+        chat: [],
+        seats: [],
+        pending: [],
+        count: 0,
+        kicked: [],
+        ledger: {},
+        closed: false,
+      })
+      if (a.password) r.lock = pass(text(a.password, 50, 4), code).toString('hex')
+      seat(r, id, u.name, 0, c.stack)
+      return roomView(r, u)
+    }
+    check(typeof a.code === 'string', 'Invalid room.')
+    const r = own(state.rooms, a.code)
+    check(r && !r.closed && !r.kicked.includes(id), 'This room is unavailable. Check your invite.')
+    const c = r.cfg,
+      host = r.host === id,
+      me = r.seats.find((p) => p.id === id),
+      t = tableFor(r, id),
+      cap = capacity(r)
+    check(!r.club || state.clubs[r.club]?.people.includes(id), 'Join this club first.')
+    const admin = () => check(host, 'Host only.')
+    const target = () => {
+      const p = r.seats.find((s) => s.id === a.id)
+      check(p, 'Seat unavailable.')
+      return p
+    }
+    if (op === 'room') return roomView(r, u)
+    if (op === 'observe' || op === 'join')
+      check(
+        !u.blocked.includes(r.host) && !state.users[r.host].blocked.includes(id),
+        'This room is unavailable.',
+      )
+    if (op === 'observe') {
+      check(c.observe, 'Spectators are disabled.')
+      check(
+        !r.lock || member(r, id) || pass(text(a.password, 50), r.code).toString('hex') === r.lock,
+        'Incorrect room password.',
+      )
+      if (!r.access.includes(id)) r.access.push(id)
+      return roomView(r, u)
+    }
+    if (op === 'join') {
+      check(!me && !r.pending.some((p) => p.id === id), 'You already have a seat or request.')
+      check(!c.tourney || !r.started, 'Tournament is underway.')
+      check(
+        !r.lock || member(r, id) || pass(text(a.password, 50), r.code).toString('hex') === r.lock,
+        'Incorrect room password.',
+      )
+      check(valid(a.stack, c.min, c.max), 'Check the buy-in limits.')
+      check(!c.tourney || r.seats.length < cap, 'Tournament full.')
+      const pos =
+        r.seats.length === cap
+          ? -1
+          : c.tourney
+            ? Array.from({ length: cap }, (_, i) => i).find((i) => !r.seats.some((p) => p.pos === i))
+            : a.pos
+      check(pos !== -1 || r.seats.length === cap, 'Choose an open seat.')
+      check(
+        pos === -1 || (valid(pos, 0, cap - 1) && !r.seats.some((s) => s.pos === pos)),
+        'Select an open seat.',
+      )
+      if (pos === -1 || (!host && c.approval)) {
+        r.pending.push({ id, pos, stack: a.stack })
+        notify(r.host, u.name + ' requested a seat at ' + c.name, r.code)
+      } else {
+        seat(r, id, u.name, pos, a.stack)
+        if (!r.access.includes(id)) r.access.push(id)
+      }
+      return roomView(r, u)
+    }
+    if (op === 'cancel') {
+      r.pending = r.pending.filter((q) => q.id !== id)
+      return roomView(r, u)
+    }
+    check(member(r, id), 'Request a seat first.')
+    if (op === 'invite') {
+      check(u.friends.includes(a.id), 'Friends only.')
+      notify(a.id, u.name + ' invited you to ' + c.name, r.code)
+    } else if (op === 'approve' || op === 'deny') {
+      admin()
+      const q = r.pending.find((p) => p.id === a.id)
+      check(q, 'Request withdrawn.')
+      if (op === 'approve') {
+        let pos = q.pos
+        if (pos < 0 || r.seats.some((p) => p.pos === pos))
+          pos = Array.from({ length: cap }, (_, i) => i).find((i) => !r.seats.some((p) => p.pos === i))
+        check(pos !== undefined, 'No open seat.')
+        seat(r, q.id, player(q.id).name, pos, q.stack)
+        if (!r.access.includes(q.id)) r.access.push(q.id)
+      } else {
+        r.pending = r.pending.filter((p) => p !== q)
+        notify(q.id, 'Seat declined at ' + c.name)
+      }
+    } else if (op === 'bot') {
+      admin()
+      check(!c.tourney || !r.started, 'Registration has closed.')
+      const pos = Array.from({ length: cap }, (_, i) => i).find((i) => !r.seats.some((p) => p.pos === i))
+      check(pos !== undefined, 'Table full.')
+      seat(r, 'bot' + uid(4), 'Bot ' + (pos + 1), pos, c.stack, true)
+    } else if (op === 'chat') {
+      allow(attempts, id, 'message')
+      t.chat ||= []
+      t.chat.push({ from: id, name: u.name, msg: text(a.msg, 250, 1), at: Date.now() })
+      t.chat = t.chat.slice(-100)
+    } else if (op === 'vote') {
+      check(a.number === r.hand?.number, 'This vote has ended.')
+      vote(r, id, a.yes === true)
+    } else if (op === 'act') {
+      check(!t.hand?.deadline || Date.now() < t.hand.deadline, 'Time expired.')
+      act(t, id, a)
+    } else if (op === 'deal') {
+      admin()
+      check(!r.champion, 'Tournament complete.')
+      if (c.tourney) {
+        startEvent(r)
+        for (const desk of r.tables) archive(desk)
+        complete(r)
+        return roomView(r, u)
+      }
+      if (r.paused && r.started && r.pauseAt) r.started += Date.now() - r.pauseAt
+      r.paused = false
+      r.pauseAt = 0
+      start(r)
+    } else if (op === 'pause') {
+      admin()
+      check(!c.tourney || (r.started && !r.champion), 'Tournament is not running.')
+      r.paused = !r.paused
+      r.nextAt = r.paused ? 0 : r.nextAt
+      if (r.paused) r.pauseAt = Date.now()
+      else if (r.pauseAt && r.started) {
+        r.started += Date.now() - r.pauseAt
+        r.pauseAt = 0
+      }
+      if (!r.paused && !live(r) && r.started && c.auto && !r.champion) r.nextAt = Date.now() + 1200
+    } else if (op === 'away') {
+      check(me && !c.tourney, 'Only in ring games.')
+      me.away = !me.away
+    } else if (op === 'leave') {
+      check(!r.tables, 'Tournament entries are locked.')
+      check(me, 'No seat.')
+      if (live(r) && t.hand?.players.some((p) => p.id === id)) {
+        check(!c.tourney, 'Finish the tournament first.')
+        me.exit = !me.exit
+      } else leave(r, me)
+    } else if (op === 'refill') {
+      check(
+        me && !c.tourney && !live(r) && me.stack < c.stack,
+        'Refill between hands, below the starting stack.',
+      )
+      if (host || !c.approval) {
+        r.ledger[id].input += c.stack - me.stack
+        me.stack = c.stack
+      } else {
+        me.request = true
+        notify(r.host, u.name + ' requested a refill.', r.code)
+      }
+    } else if (op === 'stack') {
+      admin()
+      const p = target()
+      check(
+        !live(r) && !c.tourney && valid(a.amount, 0, 10000000),
+        'Adjust stacks between hands in ring games.',
+      )
+      const v = a.amount - p.stack
+      r.ledger[p.id][v < 0 ? 'out' : 'input'] += Math.abs(v)
+      p.stack = a.amount
+      p.request = false
+      r.chat.push({ from: id, name: 'Host', msg: p.name + ' stack set to ' + p.stack })
+      r.chat = r.chat.slice(-100)
+    } else if (op === 'kick' || op === 'transfer') {
+      admin()
+      check(!r.tables, 'Registration has closed.')
+      const p = target()
+      check(p.id !== id, 'Choose another player.')
+      if (op === 'transfer') {
+        check(!p.bot, 'Choose a human player.')
+        r.host = p.id
+        notify(p.id, 'You now host ' + c.name, r.code)
+      } else {
+        leave(r, p)
+        r.kicked.push(p.id)
+      }
+    } else if (op === 'configure') {
+      admin()
+      check(!live(r) && !c.tourney, 'Change rules between hands.')
+      r.cfg = cfg({ ...c, sb: a.sb, bb: a.bb, clock: a.clock, auto: a.auto, approval: a.approval })
+      if (!r.cfg.auto) r.nextAt = 0
+      r.chat.push({ from: id, name: 'Host', msg: 'Updated rules · Blinds ' + a.sb + '/' + a.bb })
+      r.chat = r.chat.slice(-100)
+    } else if (op === 'rabbit') {
+      check(me && c.rabbit && t.hand?.done && !t.hand.showdown, 'Unavailable.')
+      return { rabbit: t.hand.deck.slice(0, 5 - t.hand.board.length) }
+    } else if (op === 'close') {
+      admin()
+      check(!live(r) && (!r.tables || r.champion), 'Finish play first.')
+      for (const s of r.seats) r.ledger[s.id].out += s.stack
+      r.closed = true
+      r.seats = []
+      delete r.tables
+      delete r.hand
+      calls.delete(r.code)
+      return { closed: true }
+    } else check(false, 'Unknown request.')
+    archive(t)
+    complete(r)
+    return roomView(r, u)
+  }
+  function complete(r) {
+    if (!settleRound(r) || !r.champion || !r.ranked) return
+    for (const { id, place } of r.places) {
+      const p = state.users[id]
+      if (!p) continue
+      if (p.season !== season()) {
+        p.season = season()
+        p.points = 0
+      }
+      p.points += r.order.length - place + (place === 1 ? 5 : 0)
+    }
+  }
+  function commit(fn, scope) {
+    try {
+      const result = db.atomic(() => {
+        const result = fn()
+        save()
+        return result
+      })
+      signal(scope)
+      return result
+    } catch (e) {
+      cache.clear()
+      state = read()
+      throw e
+    }
+  }
+  function due(t) {
+    const h = t.hand
+    if (!h || h.done) return Infinity
+    if (h.vote) return h.deadline
+    const s = t.seats.find((x) => x.id === h.players[h.actor].id)
+    return Math.min(h.deadline || Infinity, s.bot || s.away || s.exit ? h.botAt : Infinity)
+  }
+  function nextAlarm() {
+    let next = Infinity
+    for (const r of Object.values(state.rooms)) {
+      if (r.closed || r.champion) continue
+      next = Math.min(next, r.nextAt || Infinity, ...activeTables(r).map(due))
+    }
+    return next
+  }
+  function tick() {
+    const now = Date.now()
+    for (const r of Object.values(state.rooms)) {
+      if (r.closed || r.champion) continue
+      if (!live(r)) {
+        if (r.nextAt && now >= r.nextAt)
+          commit(() => {
+            r.nextAt = 0
+            if (r.tables && !r.paused) {
+              dealRound(r, now)
+              for (const t of r.tables) archive(t)
+              complete(r)
+            } else if (
+              !r.paused &&
+              r.seats.filter((p) => p.stack && (r.cfg.tourney || !p.away)).length > 1 &&
+              r.seats.some((s) => !s.bot && here(s.id) && (s.stack || r.cfg.tourney) && !s.away)
+            ) {
+              start(r)
+              archive(r)
+            }
+          }, r.code)
+        continue
+      }
+      for (const t of activeTables(r)) {
+        if (due(t) > now) continue
+        commit(() => {
+          const h = t.hand
+          if (h.vote) vote(t, h.vote[0], false)
+          else {
+            const p = h.players[h.actor],
+              s = t.seats.find((x) => x.id === p.id)
+            const a = s.bot
+              ? botAction(h)
+              : { type: limits(h).call ? 'fold' : 'call', number: h.number, turn: h.turn }
+            act(t, p.id, a)
+          }
+          archive(t)
           complete(r)
-        }else if(!r.paused&&r.seats.filter(p=>p.stack&&(r.cfg.tourney||!p.away)).length>1&&r.seats.some(s=>!s.bot&&here(s.id)&&(s.stack||r.cfg.tourney)&&!s.away)){
-          start(r);archive(r)
-        }
-      },r.code)
-      continue
-    }
-    for(const t of activeTables(r)){
-      if(due(t)>now)continue
-      commit(()=>{
-        const h=t.hand
-        if(h.vote)vote(t,h.vote[0],false)
-        else{
-          const p=h.players[h.actor],s=t.seats.find(x=>x.id===p.id)
-          const a=s.bot?botAction(h):{type:limits(h).call?'fold':'call',number:h.number,turn:h.turn}
-          act(t,p.id,a)
-        }
-        archive(t);complete(r)
-      },r.code)
+        }, r.code)
+      }
     }
   }
-}
-function photo(req,id,version){
-  const viewer=session(req).u,p=own(state.users,id)
-  if(!viewer||!p||!p.pic||p.pic!==version)return
-  if(viewer.id!==id&&(!p.sharePic||p.blocked.includes(viewer.id)||viewer.blocked.includes(id)))return
-  return get('SELECT pic FROM accounts WHERE id=?',id)?.pic
-}
-function prepare(a,req){
-  const addr=req.socket.remoteAddress
-  const auth=['register','login','reset','recovery'].includes(a.op)
-  allow(attempts,addr,auth?'auth':a.op==='join'||a.op==='observe'?'join':'request')
-  if(auth){
-    check(typeof a.password==='string'&&a.password.length>=8&&a.password.length<=128,'Use 8 to 128 characters for your password.')
-    const who=a.op==='recovery'?session(req).u:a.op==='login'&&Object.values(state.users).find(u=>u.name.toLowerCase()===String(a.name).trim().toLowerCase())
-    req.salt=who?get('SELECT salt FROM accounts WHERE id=?',who.id).salt:uid(16)
-    return req.salt
+  function photo(req, id, version) {
+    const viewer = session(req).u,
+      p = own(state.users, id)
+    if (!viewer || !p || !p.pic || p.pic !== version) return
+    if (
+      viewer.id !== id &&
+      (!p.sharePic || p.blocked.includes(viewer.id) || viewer.blocked.includes(id))
+    )
+      return
+    return get('SELECT pic FROM accounts WHERE id=?', id)?.pic
   }
-}
-const readonly=['home','room','history','replay','rabbit','callStart','callEnd','callPoll','signal']
-function processRequest(a,req,res){
-  check(a&&typeof a.op==='string','Invalid action.')
-  if(a.op==='recovery'){
-    const user=session(req).u
-    const auth=user&&get('SELECT hash,salt FROM accounts WHERE id=?',user.id)
-    check(auth&&auth.salt===req.salt&&timingSafeEqual(req.digest||pass(a.password,auth.salt),Buffer.from(auth.hash)),'Confirm your password.')
-    req.confirmed=true
+  function prepare(a, req) {
+    const addr = req.socket.remoteAddress
+    const auth = ['register', 'login', 'reset', 'recovery', 'deleteProfile'].includes(a.op)
+    allow(attempts, addr, auth ? 'auth' : a.op === 'join' || a.op === 'observe' ? 'join' : 'request')
+    if (auth) {
+      check(
+        typeof a.password === 'string' && a.password.length >= 8 && a.password.length <= 128,
+        'Use 8 to 128 characters for your password.',
+      )
+      const who = ['recovery', 'deleteProfile'].includes(a.op)
+        ? session(req).u
+        : a.op === 'login' &&
+          Object.values(state.users).find(
+            (u) => u.name.toLowerCase() === String(a.name).trim().toLowerCase(),
+          )
+      req.salt = who ? get('SELECT salt FROM accounts WHERE id=?', who.id).salt : uid(16)
+      return req.salt
+    }
   }
-  const fn=()=>handler(a,req,res)
-  if(readonly.includes(a.op))return fn()
-  return commit(fn,['act','vote','chat','deal','pause'].includes(a.op)?a.code:null)
-}
-function canSubscribe(sid,code){
-  const row=get('SELECT id FROM sessions WHERE token=? AND expiry>?',sid,Date.now())
-  if(!row||state.users[row.id]?.suspended)return false
-  if(!code)return true
-  const r=own(state.rooms,code)
-  return r&&!r.closed&&!r.kicked.includes(row.id)&&(member(r,row.id)||r.pending.some(q=>q.id===row.id))
-}
-return {processRequest,prepare,session,photo,tick,nextAlarm,canSubscribe}
+  const readonly = [
+    'home',
+    'room',
+    'history',
+    'replay',
+    'rabbit',
+    'callStart',
+    'callEnd',
+    'callPoll',
+    'signal',
+  ]
+  function processRequest(a, req, res) {
+    check(a && typeof a.op === 'string', 'Invalid action.')
+    if (['recovery', 'deleteProfile'].includes(a.op)) {
+      const user = session(req).u
+      const auth = user && get('SELECT hash,salt FROM accounts WHERE id=?', user.id)
+      check(
+        auth &&
+          auth.salt === req.salt &&
+          timingSafeEqual(req.digest || pass(a.password, auth.salt), Buffer.from(auth.hash)),
+        'Confirm your password.',
+      )
+      req.confirmed = true
+    }
+    const fn = () => handler(a, req, res)
+    if (readonly.includes(a.op)) return fn()
+    return commit(fn, ['act', 'vote', 'chat', 'deal', 'pause'].includes(a.op) ? a.code : null)
+  }
+  function canSubscribe(sid, code) {
+    const row = get('SELECT id FROM sessions WHERE token=? AND expiry>?', sid, Date.now())
+    if (!row || state.users[row.id]?.suspended) return false
+    if (!code) return true
+    const r = own(state.rooms, code)
+    return (
+      r &&
+      !r.closed &&
+      !r.kicked.includes(row.id) &&
+      (member(r, row.id) || r.pending.some((q) => q.id === row.id))
+    )
+  }
+  return { processRequest, prepare, session, photo, tick, nextAlarm, canSubscribe }
 }

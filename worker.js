@@ -7,142 +7,209 @@ import { check } from './engine.js'
 
 // Workers limits the work per Web Crypto PBKDF2 call. Chain six separate,
 // domain-separated derivations. Never send a reusable verifier to the browser.
-async function derive(password,salt){
-  let material=Buffer.from(password)
-  for(let round=0;round<6;round++){
-    const key=await crypto.subtle.importKey('raw',material,'PBKDF2',false,['deriveBits'])
-    material=await crypto.subtle.deriveBits({
-      name:'PBKDF2',hash:'SHA-256',iterations:100000,salt:Buffer.from('ddpoker:v1:'+round+':'+salt)
-    },key,256)
+async function derive(password, salt) {
+  let material = Buffer.from(password)
+  for (let round = 0; round < 6; round++) {
+    const key = await crypto.subtle.importKey('raw', material, 'PBKDF2', false, ['deriveBits'])
+    material = await crypto.subtle.deriveBits(
+      {
+        name: 'PBKDF2',
+        hash: 'SHA-256',
+        iterations: 100000,
+        salt: Buffer.from('ddpoker:v1:' + round + ':' + salt),
+      },
+      key,
+      256,
+    )
   }
   return Buffer.from(material)
 }
 
-function database(storage){
-  const sql=storage.sql
-  for(const query of schema.split(';'))if(query.trim())sql.exec(query)
-  const execute=(query,args)=>sql.exec(query,...args.map(v=>Buffer.isBuffer(v)?v.buffer.slice(v.byteOffset,v.byteOffset+v.byteLength):v))
+function database(storage) {
+  const sql = storage.sql
+  for (const query of schema.split(';')) if (query.trim()) sql.exec(query)
+  const execute = (query, args) =>
+    sql.exec(
+      query,
+      ...args.map((v) =>
+        Buffer.isBuffer(v) ? v.buffer.slice(v.byteOffset, v.byteOffset + v.byteLength) : v,
+      ),
+    )
   return {
-    atomic:fn=>storage.transactionSync(fn),
-    prepare:query=>({
-      get:(...args)=>execute(query,args).toArray()[0],
-      all:(...args)=>execute(query,args).toArray(),
-      run:(...args)=>execute(query,args).toArray()
-    })
+    atomic: (fn) => storage.transactionSync(fn),
+    prepare: (query) => ({
+      get: (...args) => execute(query, args).toArray()[0],
+      all: (...args) => execute(query, args).toArray(),
+      run: (...args) => execute(query, args).toArray(),
+    }),
   }
 }
 
-const json=(value,status=200,extra={})=>Response.json(value,{status,headers:{...headers,...extra}})
-async function payload(request){
-  check(request.headers.get('content-type')==='application/json','JSON required.')
-  check(Number(request.headers.get('content-length')||0)<=300000,'Request too large.')
-  let total=0
-  const chunks=[]
-  for await(const part of request.body){
-    total+=part.length
-    check(total<=300000,'Request too large.')
+const json = (value, status = 200, extra = {}) =>
+  Response.json(value, { status, headers: { ...headers, ...extra } })
+async function payload(request) {
+  check(request.headers.get('content-type') === 'application/json', 'JSON required.')
+  check(Number(request.headers.get('content-length') || 0) <= 300000, 'Request too large.')
+  let total = 0
+  const chunks = []
+  for await (const part of request.body) {
+    total += part.length
+    check(total <= 300000, 'Request too large.')
     chunks.push(part)
   }
-  const a=JSON.parse(Buffer.concat(chunks).toString('utf8'))
-  check(a&&typeof a.op==='string','Invalid action.')
+  const a = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+  check(a && typeof a.op === 'string', 'Invalid action.')
   return a
 }
 
 // One namespace per community, keeping all its simultaneous tournament
 // tables in one transaction. Browser clients cannot choose another namespace.
 export class Lounge extends DurableObject {
-  constructor(ctx,env){
-    super(ctx,env)
-    const db=database(ctx.storage)
-    const key=db.prepare("SELECT hash FROM keys WHERE id='room-key'").get()?.hash||randomBytes(32).toString('hex')
+  constructor(ctx, env) {
+    super(ctx, env)
+    const db = database(ctx.storage)
+    const key =
+      db.prepare("SELECT hash FROM keys WHERE id='room-key'").get()?.hash ||
+      randomBytes(32).toString('hex')
     db.prepare("INSERT OR IGNORE INTO keys VALUES('room-key',?)").run(key)
-    const roomPass=(s,t)=>createHmac('sha256',key).update(t+':'+s).digest()
-    this.service=buildService(db,roomPass,scope=>this.signal(scope),true)
-    this.scheduled=null
+    const roomPass = (s, t) =>
+      createHmac('sha256', key)
+        .update(t + ':' + s)
+        .digest()
+    this.service = buildService(db, roomPass, (scope) => this.signal(scope), true, env.DD_MODERATOR_ID)
+    this.scheduled = null
   }
-  signal(scope){
-    for(const peer of this.ctx.getWebSockets()){
-      try{
-        const {sid,code}=peer.deserializeAttachment()
-        if(scope&&scope!==code)continue
-        if(!this.service.canSubscribe(sid,'')){peer.close(1008,'Session ended');continue}
-        if(!scope||this.service.canSubscribe(sid,code))peer.send('update')
-      }catch{}
+  signal(scope) {
+    for (const peer of this.ctx.getWebSockets()) {
+      try {
+        const { sid, code } = peer.deserializeAttachment() || {}
+        if (scope && scope !== code) continue
+        if (!this.service.canSubscribe(sid, '')) {
+          peer.close(1008, 'Session ended')
+          continue
+        }
+        if (!scope || this.service.canSubscribe(sid, code)) peer.send('update')
+      } catch {}
     }
   }
-  schedule(){
-    const due=this.service.nextAlarm()
-    if(!Number.isFinite(due)||due===this.scheduled)return
-    this.scheduled=due
-    this.ctx.waitUntil(this.ctx.storage.setAlarm(Math.max(Date.now()+25,due)))
+  schedule() {
+    const due = this.service.nextAlarm()
+    if (!Number.isFinite(due) || due === this.scheduled) return
+    this.scheduled = due
+    this.ctx.waitUntil(this.ctx.storage.setAlarm(Math.max(Date.now() + 25, due)))
   }
-  async alarm(){
-    this.scheduled=null
-    this.service.tick()
-    this.schedule()
-  }
-  webSocketMessage(ws,data){
-    if(typeof data!=='string'||!/^([A-F0-9]{12})?$/.test(data))return ws.close(1008,'Invalid subscription')
-    const {sid}=ws.deserializeAttachment()
-    ws.serializeAttachment({sid,code:this.service.canSubscribe(sid,data)?data:''})
-  }
-  webSocketClose(ws,code){ws.close(code===1000?1000:1001)}
-  async fetch(request){
-    const url=new URL(request.url)
-    const req={headers:{cookie:request.headers.get('cookie')||''},socket:{remoteAddress:request.headers.get('CF-Connecting-IP')||'local'}}
-    try{
-      const {service}=this
-      if(request.method==='GET'&&url.pathname==='/stream'){
-        check(request.headers.get('Upgrade')?.toLowerCase()==='websocket'&&service.session(req).u,'Sign in again.')
-        const [client,server]=Object.values(new WebSocketPair())
-        this.ctx.acceptWebSocket(server)
-        server.serializeAttachment({sid:service.session(req).sid,code:''})
-        return new Response(null,{status:101,webSocket:client})
-      }
-      if(request.method==='GET'&&/^\/pic\/[0-9A-F]{16}$/.test(url.pathname)){
-        const photo=service.photo(req,url.pathname.slice(5),url.searchParams.get('v'))
-        if(!photo)return json({error:'Unavailable'},404)
-        return new Response(photo,{headers:{...headers,'Content-Type':'image/jpeg'}})
-      }
-      check(request.method==='POST'&&url.pathname==='/api','Invalid request.')
-      const a=await payload(request)
-      const salt=service.prepare(a,req)
-      if(salt)req.digest=await derive(a.password,salt)
-      const extra={}
-      const data=service.processRequest(a,req,{setHeader:(k,v)=>{extra[k]=v}})
+  async alarm() {
+    this.scheduled = null
+    try {
+      this.service.tick()
+    } finally {
       this.schedule()
-      return json({data,viewer:a.op==='room'?service.session(req).u?.id:undefined,now:Date.now()},200,extra)
-    }catch(e){
-      if(!e.expected)console.error('Request rejected',e.name)
-      return json({error:e.expected?e.message:'Unable to complete request.'},400)
+    }
+  }
+  webSocketMessage(ws, data) {
+    if (typeof data !== 'string' || !/^([A-F0-9]{12})?$/.test(data))
+      return ws.close(1008, 'Invalid subscription')
+    const { sid } = ws.deserializeAttachment()
+    ws.serializeAttachment({ sid, code: this.service.canSubscribe(sid, data) ? data : '' })
+  }
+  webSocketClose(ws, code) {
+    ws.close(code === 1000 ? 1000 : 1001)
+  }
+  async fetch(request) {
+    const url = new URL(request.url)
+    const req = {
+      headers: { cookie: request.headers.get('cookie') || '' },
+      socket: { remoteAddress: request.headers.get('CF-Connecting-IP') || 'local' },
+    }
+    try {
+      const { service } = this
+      if (request.method === 'GET' && url.pathname === '/stream') {
+        check(
+          request.headers.get('Upgrade')?.toLowerCase() === 'websocket' && service.session(req).u,
+          'Sign in again.',
+        )
+        const [client, server] = Object.values(new WebSocketPair())
+        this.ctx.acceptWebSocket(server)
+        server.serializeAttachment({ sid: service.session(req).sid, code: '' })
+        return new Response(null, { status: 101, webSocket: client })
+      }
+      if (request.method === 'GET' && /^\/pic\/[0-9A-F]{16}$/.test(url.pathname)) {
+        const photo = service.photo(req, url.pathname.slice(5), url.searchParams.get('v'))
+        if (!photo) return json({ error: 'Unavailable' }, 404)
+        return new Response(photo, { headers: { ...headers, 'Content-Type': 'image/jpeg' } })
+      }
+      check(request.method === 'POST' && url.pathname === '/api', 'Invalid request.')
+      const a = await payload(request)
+      const salt = service.prepare(a, req)
+      if (salt) req.digest = await derive(a.password, salt)
+      const extra = {}
+      const data = service.processRequest(a, req, {
+        setHeader: (k, v) => {
+          extra[k] = v
+        },
+      })
+      this.schedule()
+      return json(
+        { data, viewer: a.op === 'room' ? service.session(req).u?.id : undefined, now: Date.now() },
+        200,
+        extra,
+      )
+    } catch (e) {
+      if (!e.expected) console.error('Request rejected', e.name)
+      return json({ error: e.expected ? e.message : 'Unable to complete request.' }, 400)
     }
   }
 }
 
-const assets={'/':'text/html; charset=utf-8','/style.css':'text/css','/icons.js':'application/javascript','/call.js':'application/javascript','/app.js':'application/javascript','/art/gary.gif':'image/gif','/art/salon.png':'image/png','/art/lounge.png':'image/png','/art/poker.png':'image/png'}
-async function asset(path,env,ctx){
-  const file=path==='/'?'/index.html':path
-  const source='https://raw.githubusercontent.com/DroHadTo/DDPoker/'+env.REVISION+'/public'+file
-  const cache=caches.default
-  let result=await cache.match(source)
-  if(!result){
-    const response=await fetch(source,{cf:{cacheEverything:true,cacheTtl:86400},redirect:'error'})
-    if(!response.ok)return json({error:'Asset temporarily unavailable.'},503)
-    result=new Response(response.body,{headers:{'Cache-Control':'public, max-age=604800'}})
-    ctx.waitUntil(cache.put(source,result.clone()))
+const assets = {
+  '/': 'text/html; charset=utf-8',
+  '/style.css': 'text/css',
+  '/icons.js': 'application/javascript',
+  '/call.js': 'application/javascript',
+  '/app.js': 'application/javascript',
+  '/art/gary.gif': 'image/gif',
+  '/art/salon.png': 'image/png',
+  '/art/lounge.png': 'image/png',
+  '/art/poker.png': 'image/png',
+}
+async function asset(path, env, ctx) {
+  const file = path === '/' ? '/index.html' : path
+  const source = 'https://raw.githubusercontent.com/DroHadTo/DDPoker/' + env.REVISION + '/public' + file
+  const cache = caches.default
+  const key = new Request(source)
+  let result = await cache.match(key).catch(() => null)
+  if (!result) {
+    const response = await fetch(source, {
+      cf: { cacheEverything: true, cacheTtl: 86400 },
+      redirect: 'manual',
+    })
+    if (!response.ok) return json({ error: 'Asset temporarily unavailable.' }, 503)
+    result = new Response(response.body, { headers: { 'Cache-Control': 'public, max-age=604800' } })
+    ctx.waitUntil(cache.put(key, result.clone()).catch(() => {}))
   }
-  return new Response(result.body,{headers:{...headers,'Content-Type':assets[path],'Cache-Control':path.startsWith('/art/')?'public, max-age=86400':'no-cache'}})
+  return new Response(result.body, {
+    headers: {
+      ...headers,
+      'Content-Type': assets[path],
+      'Cross-Origin-Resource-Policy': path === '/art/poker.png' ? 'cross-origin' : 'same-origin',
+      'Cache-Control': path.startsWith('/art/') ? 'public, max-age=86400' : 'no-cache',
+    },
+  })
 }
 export default {
-  async fetch(request,env,ctx){
-    const url=new URL(request.url)
-    if(url.protocol!=='https:')return new Response('HTTPS required',{status:400})
-    if(request.method==='GET'&&Object.hasOwn(assets,url.pathname))return asset(url.pathname,env,ctx)
-    if(!['/api','/stream'].includes(url.pathname)&&!/^\/pic\/[0-9A-F]{16}$/.test(url.pathname))return json({error:'Not found'},404)
-    if(url.pathname==='/stream'||request.method==='POST'){
-      if(request.headers.get('Origin')!==url.origin)return json({error:'Invalid origin.'},403)
+  async fetch(request, env, ctx) {
+    const url = new URL(request.url)
+    if (url.protocol !== 'https:') return new Response('HTTPS required', { status: 400 })
+    if (request.method === 'GET' && Object.hasOwn(assets, url.pathname))
+      return asset(url.pathname, env, ctx).catch(() =>
+        json({ error: 'Delivery unavailable. Retry in a moment.' }, 503),
+      )
+    if (!['/api', '/stream'].includes(url.pathname) && !/^\/pic\/[0-9A-F]{16}$/.test(url.pathname))
+      return json({ error: 'Not found' }, 404)
+    if (url.pathname === '/stream' || request.method === 'POST') {
+      if (request.headers.get('Origin') !== url.origin) return json({ error: 'Invalid origin.' }, 403)
     }
-    const lounge=env.LOUNGE.getByName('community:'+env.COMMUNITY)
+    const lounge = env.LOUNGE.getByName('community:' + env.COMMUNITY)
     return lounge.fetch(request)
-  }
+  },
 }

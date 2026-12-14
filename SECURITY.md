@@ -9,3 +9,5 @@ Sessions use random, expiring cookies. Passwords, recovery keys and session iden
 The service stores messages, hand histories and reports for play and moderation. They are accessible to the operator. No end-to-end encryption is provided for chat. Optional WebRTC calls may disclose your network address to participants. Do not join calls with people you do not trust.
 
 Operators should restrict database access, monitor free quotas, back up and test restores privately, review retained data, handle deletion requests and appoint moderators by verified player ID only. No account name or first user grants operator privileges. The hosting provider may process IP addresses and operational metadata.
+
+Set DD_MODERATOR_ID privately on the server to the verified account ID of the operator. The default is no moderator. An assigned moderator can review submitted reports in Settings, dismiss reports or suspend and reinstate an account. Never select a moderator from an unverified username.
