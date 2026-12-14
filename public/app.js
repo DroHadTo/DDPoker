@@ -141,6 +141,12 @@ async function api(op, params = {}) {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ ...params, op }),
   })
+  if (response.status === 429)
+    throw Error(
+      'Please slow down and try again in ' +
+        (Number(response.headers.get('Retry-After')) || 10) +
+        ' seconds.',
+    )
   const result = await response.json()
   if (result.viewer && u && u.id !== result.viewer) {
     clearPrivate()
@@ -152,6 +158,17 @@ async function api(op, params = {}) {
   return result.data
 }
 let stream
+let reconnectDelay = 2500
+function subscribe(code, changedAccess = false) {
+  if (
+    !(stream instanceof WebSocket) ||
+    stream.readyState !== 1 ||
+    (!changedAccess && stream.subscribed === code)
+  )
+    return
+  stream.send(code)
+  stream.subscribed = code
+}
 function clearPrivate() {
   stop()
   stopEquity()
@@ -188,23 +205,27 @@ function home(data) {
   if (u && u.id !== data.me?.id) clearPrivate()
   H = data
   u = data.me
-  if (stream instanceof WebSocket && stream.readyState === 1) stream.send(r?.code || route() || '')
+  subscribe(r?.code || route() || '')
   if (!u) {
     stream?.close()
     stream = null
   } else if (!stream && location.protocol === 'https:') {
     const ws = (stream = new WebSocket('wss://' + location.host + mount + '/stream'))
     ws.onopen = () => {
-      ws.send(r?.code || route() || '')
+      if (stream !== ws) return
+      reconnectDelay = 2500
+      subscribe(r?.code || route() || '')
       sync()
     }
     ws.onmessage = () => setTimeout(sync, 40)
     ws.onclose = () => {
       if (stream === ws) {
         stream = null
+        const delay = reconnectDelay
+        reconnectDelay = Math.min(delay * 2, 60000)
         setTimeout(() => {
           if (u && !stream) home(H)
-        }, 2500)
+        }, delay)
       }
     }
   } else if (!stream && window.EventSource) {
@@ -300,7 +321,7 @@ async function spectate(key, desk = 1) {
   window.history.replaceState(null, '', entry)
   r = next
   page = 'Table'
-  if (stream instanceof WebSocket && stream.readyState === 1) stream.send(r.code)
+  subscribe(r.code)
   table()
   scrollTo(0, 0)
 }
@@ -1252,7 +1273,7 @@ async function refresh() {
       if (version !== rev) return
       r = room
       if (room.invite !== route()) window.history.replaceState(null, '', entry + '#t/' + room.invite)
-      if (stream instanceof WebSocket && stream.readyState === 1) stream.send(room.code)
+      subscribe(room.code)
       page = 'Table'
       table()
       return
@@ -1318,7 +1339,8 @@ async function send(op, a = {}) {
   }
   if (d.cfg) {
     r = d
-    if (stream instanceof WebSocket && stream.readyState === 1) stream.send(r.code)
+    // Joining can authorize a subscription that the server declined on the invite screen.
+    subscribe(r.code, op === 'join')
     table()
   }
 }

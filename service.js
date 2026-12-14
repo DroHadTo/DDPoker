@@ -24,7 +24,7 @@ import {
   eventView,
 } from './tournament.js'
 import { hosting, isStaff } from './hosting.js'
-import { allow, cleanJpeg } from './privacy.js'
+import { allow, cleanJpeg, limited } from './privacy.js'
 
 import {
   resultSchema,
@@ -40,6 +40,8 @@ export const schema = `${resultSchema}
 CREATE TABLE IF NOT EXISTS store(k TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE IF NOT EXISTS accounts(id TEXT PRIMARY KEY, salt TEXT, hash BLOB, pic BLOB);
 CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, id TEXT, expiry INTEGER);
+CREATE INDEX IF NOT EXISTS session_owner ON sessions(id,expiry);
+CREATE TABLE IF NOT EXISTS auth_windows(id TEXT, purpose TEXT, tries INTEGER, until INTEGER, PRIMARY KEY(id,purpose));
 CREATE TABLE IF NOT EXISTS hands(room TEXT, num INTEGER, data TEXT, PRIMARY KEY(room,num));
 CREATE TABLE IF NOT EXISTS history(id TEXT, room TEXT, num INTEGER, row TEXT, PRIMARY KEY(id,room,num));
 CREATE INDEX IF NOT EXISTS user_hands ON history(id);
@@ -47,6 +49,19 @@ CREATE TABLE IF NOT EXISTS entities(kind TEXT, id TEXT, body TEXT, PRIMARY KEY(k
 CREATE TABLE IF NOT EXISTS keys(id TEXT PRIMARY KEY, hash TEXT);
 CREATE TABLE IF NOT EXISTS attendance(room TEXT, player TEXT, joined INTEGER, seen INTEGER, PRIMARY KEY(room,player));`
 
+const publicActions = new Set(['login', 'register', 'reset', 'home', 'leaderboard'])
+const operationBudget = new Map([
+  ...['friend', 'report', 'invite', 'announce', 'joinClub', 'note'].map((op) => [op, 'social']),
+  ...['create', 'club', 'configure', 'bot'].map((op) => [op, 'setup']),
+  ...['profile', 'sessions'].map((op) => [op, 'account']),
+  ...['finishes', 'history', 'replay'].map((op) => [op, 'history']),
+  ...['act', 'deal', 'disclose', 'vote'].map((op) => [op, 'action']),
+  ['chat', 'message'],
+  ['dm', 'message'],
+  ['watch', 'watch'],
+  ['observe', 'watch'],
+  ['signal', 'signal'],
+])
 const playFields = new Map([
   ['act', ['type', 'amount', 'number', 'turn']],
   ['deal', []],
@@ -598,12 +613,13 @@ export function buildService(db, pass, signal, secure = false, moderatorId = '')
   }
   function session(req) {
     const prefix = req.scoped ? '__Secure-ddpoker=' : secure ? '__Host-ddsession=' : 'ddsession='
-    const token = (req.headers.cookie || '')
+    const cookies = (req.headers.cookie || '')
       .split(';')
       .map((c) => c.trim())
-      .find((c) => c.startsWith(prefix))
-      ?.slice(prefix.length)
-    const sid = sha(token || '')
+      .filter((c) => c.startsWith(prefix))
+    const token = cookies.length === 1 ? cookies[0].slice(prefix.length) : ''
+    if (!/^[A-F0-9]{64}$/.test(token)) return { sid: '', u: undefined }
+    const sid = sha(token)
     return {
       sid,
       u: state.users[get('SELECT id FROM sessions WHERE token=? AND expiry>?', sid, Date.now())?.id],
@@ -655,6 +671,21 @@ export function buildService(db, pass, signal, secure = false, moderatorId = '')
     }
   }
   const attempts = new Map()
+  // A short, account-wide budget survives a service restart. No submitted names, IPs
+  // or credential values are stored. Recovery has a separate window from login.
+  function reserveAttempt(id, purpose) {
+    const now = Date.now()
+    const recent = get('SELECT tries,until FROM auth_windows WHERE id=? AND purpose=?', id, purpose)
+    if (!recent || recent.until <= now) {
+      run('INSERT OR REPLACE INTO auth_windows VALUES(?,?,1,?)', id, purpose, now + 60000)
+    } else {
+      if (recent.tries >= 12) limited(recent.until - now)
+      run('UPDATE auth_windows SET tries=tries+1 WHERE id=? AND purpose=?', id, purpose)
+    }
+  }
+  function allowRead(req, category) {
+    allow(attempts, req.socket.remoteAddress, category)
+  }
   function handler(a, req, res) {
     const { sid, u } = session(req)
     const op = a.op
@@ -701,13 +732,19 @@ export function buildService(db, pass, signal, secure = false, moderatorId = '')
       }
       run('DELETE FROM sessions WHERE expiry<=?', Date.now())
       check(!who.suspended, 'Account suspended.')
+      run('DELETE FROM auth_windows WHERE id=? AND purpose=?', who.id, 'login')
+      // Count active sessions per account and retire the oldest on a fresh login.
+      run(
+        'DELETE FROM sessions WHERE token IN (SELECT token FROM sessions WHERE id=? ORDER BY expiry DESC,rowid DESC LIMIT -1 OFFSET 11)',
+        who.id,
+      )
       const token = uid(32)
       run('INSERT INTO sessions VALUES(?,?,?)', sha(token), who.id, Date.now() + 2592000000)
       res.setHeader(
         'Set-Cookie',
         (req.scoped ? '__Secure-ddpoker=' : secure ? '__Host-ddsession=' : 'ddsession=') +
           token +
-          '; HttpOnly; SameSite=Lax; Path=' +
+          '; HttpOnly; SameSite=Strict; Path=' +
           (req.scoped ? '/games/DDPoker' : '/') +
           '; Max-Age=2592000' +
           (secure ? '; Secure' : ''),
@@ -737,6 +774,7 @@ export function buildService(db, pass, signal, secure = false, moderatorId = '')
         user.id,
       )
       run('DELETE FROM sessions WHERE id=?', user.id)
+      run('DELETE FROM auth_windows WHERE id=?', user.id)
       roles.signedOut(user.id)
       run('DELETE FROM keys WHERE id=?', user.id)
       for (const group of calls.values()) group.delete(user.id)
@@ -756,7 +794,7 @@ export function buildService(db, pass, signal, secure = false, moderatorId = '')
         (req.scoped
           ? '__Secure-ddpoker=; Path=/games/DDPoker'
           : (secure ? '__Host-' : '') + 'ddsession=; Path=/') +
-          '; HttpOnly; SameSite=Lax; Max-Age=0' +
+          '; HttpOnly; SameSite=Strict; Max-Age=0' +
           (secure ? '; Secure' : ''),
       )
       run('DELETE FROM sessions WHERE token=?', sid)
@@ -844,7 +882,6 @@ export function buildService(db, pass, signal, secure = false, moderatorId = '')
       const v = own(state.users, a.id)
       check(v && v !== u, 'Player unavailable.')
       if (op === 'dm') {
-        allow(attempts, id, 'message')
         check(u.friends.includes(v.id) && !v.blocked.includes(id), 'Friends only.')
         const m = { from: id, to: v.id, msg: text(a.msg, 300, 1), at: Date.now() }
         for (const t of [u, v]) {
@@ -900,7 +937,7 @@ export function buildService(db, pass, signal, secure = false, moderatorId = '')
           club.post = ''
         }
       }
-      for (const table of ['keys', 'accounts', 'sessions', 'history', 'finishes'])
+      for (const table of ['keys', 'accounts', 'sessions', 'auth_windows', 'history', 'finishes'])
         run('DELETE FROM ' + table + ' WHERE id=?', id)
       run('DELETE FROM entities WHERE kind=? AND id=?', 'users', id)
       delete state.users[id]
@@ -987,7 +1024,7 @@ export function buildService(db, pass, signal, secure = false, moderatorId = '')
       (!r || r.closed || (!r.cfg.public && !member(r, id) && !r.pending.some((q) => q.id === id))) &&
       ['room', 'join', 'observe'].includes(op)
     ) {
-      allow(attempts, req.socket.remoteAddress, 'discovery')
+      allow(attempts, req.socket.remoteAddress, r && !r.closed ? 'sharedDiscovery' : 'discovery')
       allow(attempts, id, 'discovery')
     }
     check(r && !r.closed && !r.kicked.includes(id), 'This room is unavailable. Check your invite.')
@@ -1073,7 +1110,6 @@ export function buildService(db, pass, signal, secure = false, moderatorId = '')
       check(pos !== undefined, 'Table full.')
       seat(r, 'bot' + uid(4), 'Bot ' + (pos + 1), pos, c.stack, true)
     } else if (op === 'chat') {
-      allow(attempts, id, 'message')
       t.chat ||= []
       t.chat.push({ from: id, name: u.name, msg: text(a.msg, 250, 1), at: Date.now() })
       t.chat = t.chat.slice(-100)
@@ -1285,20 +1321,28 @@ export function buildService(db, pass, signal, secure = false, moderatorId = '')
     if (typeof a.code === 'string' && aliases.has(a.code)) a.code = aliases.get(a.code)
     const addr = req.socket.remoteAddress
     if (a.op === 'leaderboard') allow(attempts, addr, 'board')
-    const auth = ['register', 'login', 'reset', 'recovery', 'deleteProfile'].includes(a.op)
-    allow(attempts, addr, auth ? 'auth' : a.op === 'join' || a.op === 'observe' ? 'join' : 'request')
+    const confirm = ['recovery', 'deleteProfile'].includes(a.op)
+    const auth = confirm || ['register', 'login', 'reset'].includes(a.op)
+    allow(
+      attempts,
+      addr,
+      confirm ? 'confirm' : auth ? 'auth' : a.op === 'join' || a.op === 'observe' ? 'join' : 'request',
+    )
     if (auth) {
       check(
         typeof a.password === 'string' && a.password.length >= 8 && a.password.length <= 128,
         'Use 8 to 128 characters for your password.',
       )
-      const who = ['recovery', 'deleteProfile'].includes(a.op)
+      if (!confirm) a.name = text(a.name, 18, 3)
+      const who = confirm
         ? session(req).u
-        : a.op === 'login' &&
-          Object.values(state.users).find(
-            (u) => u.name.toLowerCase() === String(a.name).trim().toLowerCase(),
-          )
-      req.salt = who ? get('SELECT salt FROM accounts WHERE id=?', who.id).salt : uid(16)
+        : a.op !== 'register' &&
+          Object.values(state.users).find((u) => u.name.toLowerCase() === a.name.toLowerCase())
+      if (confirm) check(who && !who.suspended, 'Sign in again.')
+      if (who) reserveAttempt(who.id, confirm ? 'confirm' : a.op)
+      // A reset always gets a new random salt even when the user already exists.
+      req.salt =
+        who && a.op !== 'reset' ? get('SELECT salt FROM accounts WHERE id=?', who.id).salt : uid(16)
       return req.salt
     }
   }
@@ -1319,6 +1363,12 @@ export function buildService(db, pass, signal, secure = false, moderatorId = '')
   ]
   function processRequest(a, req, res) {
     check(a && typeof a.op === 'string', 'Invalid action.')
+    if (!publicActions.has(a.op)) {
+      const { u } = session(req)
+      check(u, 'Sign in again.')
+      const category = operationBudget.get(a.op)
+      if (category) allow(attempts, u.id, category)
+    }
     const fields = playFields.get(a.op)
     if (fields)
       check(
@@ -1334,6 +1384,7 @@ export function buildService(db, pass, signal, secure = false, moderatorId = '')
           timingSafeEqual(req.digest || pass(a.password, auth.salt), Buffer.from(auth.hash)),
         'Confirm your password.',
       )
+      run('DELETE FROM auth_windows WHERE id=? AND purpose=?', user.id, 'confirm')
       req.confirmed = true
     }
     // Resolve expired leases before authorizing actions from a returning host.
@@ -1366,5 +1417,15 @@ export function buildService(db, pass, signal, secure = false, moderatorId = '')
   }
   const matchesScope = (code, scope) =>
     code === scope || (code?.length === 25 && state.rooms[scope]?.watchKey === code)
-  return { processRequest, prepare, session, photo, tick, nextAlarm, canSubscribe, matchesScope }
+  return {
+    processRequest,
+    prepare,
+    allowRead,
+    session,
+    photo,
+    tick,
+    nextAlarm,
+    canSubscribe,
+    matchesScope,
+  }
 }

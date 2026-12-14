@@ -211,7 +211,7 @@ test('The DDCompanion session is secure, path-scoped and distinct from legacy co
   const a = client('DDCompanion', true)
   assert.match(
     a.req.lastCookie,
-    /^__Secure-ddpoker=.*HttpOnly; SameSite=Lax; Path=\/games\/DDPoker; .*Secure$/,
+    /^__Secure-ddpoker=.*HttpOnly; SameSite=Strict; Path=\/games\/DDPoker; .*Secure$/,
   )
   const auth = a.req.headers.cookie
   a.req.headers.cookie = auth.replace('__Secure-ddpoker', '__Host-ddsession')

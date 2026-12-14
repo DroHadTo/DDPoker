@@ -8,7 +8,7 @@ The public game runs at https://ddcompanion.com/games/DDPoker. The poker session
 
 Tournament check-ins record player IDs and timestamps for host succession. The server clears these records on completion or closure. Only the host absence countdown and role changes are shown in the room. A user's private check-in history is never part of the room view.
 
-Sessions use random cookies with a 30-day lifetime. Players can revoke other sessions in Profile. Signing out does not erase the account. Passwords, recovery keys and session identifiers have separate verifiers. Generate a one-time recovery key under Profile and keep it offline. Recovery invalidates other sessions. Do not post credentials, player data or recovery keys in GitHub issues. Use private vulnerability reporting when available.
+Sessions use random cookies with a 30-day lifetime. New logins set SameSite=Strict. Signing in on a thirteenth device retires the oldest session. Up to eight live connections per account are supported. Only the canonical website accepts authenticated requests in production. The old Worker homepage redirects to the game. Players can revoke other sessions in Profile. Signing out does not erase the account. Passwords, recovery keys and session identifiers have separate verifiers. Generate a one-time recovery key under Profile and keep it offline. Recovery invalidates other sessions. Do not post credentials, player data or recovery keys in GitHub issues. Use private vulnerability reporting when available.
 
 All live tables, including private and password-protected games, can be watched by signed-in accounts. The watch feed contains table usernames, chip counts, bets, game status, community cards and hands shown at the table. It uses separate watch identifiers and seat labels. Private room names, invitation codes, passwords, account IDs, profile photos, chat, unseen cards, the deck and personal hand labels are excluded. The feed does not grant membership. A viewer may record what is shown.
 
@@ -19,6 +19,12 @@ The service stores messages, hand histories and reports for play and moderation.
 Operators should restrict database access, monitor free quotas, back up and test restores privately, review retained data, handle deletion requests and appoint moderators by verified player ID only. No account name or first user grants operator privileges. The hosting provider may process IP addresses and operational metadata.
 
 Set DD_MODERATOR_ID privately on the server to the verified account ID of the operator. The default is no moderator. An assigned moderator can review submitted reports in Settings, dismiss reports or suspend and reinstate an account. Never select a moderator from an unverified username.
+
+## Abuse prevention
+
+The server limits sign-in attempts by network and by account. Account counters use short, independent windows for sign-in, recovery and password confirmation. They survive restarts, clear on success and are removed on account deletion. No submitted passwords or network addresses are saved in these counters. A sign-in cooldown leaves ongoing games and account recovery available. Other per-network and per-account budgets are in memory and reset on process restart.
+
+The website checks the browser origin on game API submissions and WebSocket connections. The server validates message types and sizes. A spectator connection receives refresh notices only. Every read checks session validity and table permissions. A game action still needs a valid seat and turn. Chat, account updates, history and game actions have separate limits. These controls reduce abuse but cannot guarantee availability during an outage or a coordinated flood.
 
 ## Game integrity
 
