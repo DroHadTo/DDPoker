@@ -1,6 +1,17 @@
 import { randomInt, randomBytes, timingSafeEqual, createHash } from 'node:crypto'
 import { Buffer } from 'node:buffer'
-import { check, disclose, act, start, vote, botAction, view, limits } from './engine.js'
+import {
+  dealHash,
+  verifyDeal,
+  check,
+  disclose,
+  act,
+  start,
+  vote,
+  botAction,
+  view,
+  limits,
+} from './engine.js'
 import {
   capacity,
   tableFor,
@@ -35,6 +46,33 @@ CREATE TABLE IF NOT EXISTS entities(kind TEXT, id TEXT, body TEXT, PRIMARY KEY(k
 CREATE TABLE IF NOT EXISTS keys(id TEXT PRIMARY KEY, hash TEXT);
 CREATE TABLE IF NOT EXISTS attendance(room TEXT, player TEXT, joined INTEGER, seen INTEGER, PRIMARY KEY(room,player));`
 
+const playFields = new Map([
+  ['act', ['type', 'amount', 'number', 'turn']],
+  ['deal', []],
+  ['disclose', ['number', 'show']],
+  ['vote', ['number', 'yes']],
+])
+function verifyRoom(r) {
+  if (r.closed) return
+  for (const t of activeTables(r)) verifyDeal(t)
+  const rows = Object.values(r.ledger)
+  const total = rows.reduce((sum, p) => sum + p.input - p.out, 0)
+  if (
+    !Number.isSafeInteger(total) ||
+    rows.some((p) => ![p.input, p.out].every((v) => Number.isSafeInteger(v) && v >= 0)) ||
+    r.seats.some(
+      (p) =>
+        !Number.isSafeInteger(p.stack) ||
+        p.stack < 0 ||
+        !r.ledger[p.id] ||
+        r.ledger[p.id].reserved !== undefined,
+    ) ||
+    new Set(r.seats.map((p) => p.id)).size !== r.seats.length ||
+    r.seats.reduce((sum, p) => sum + p.stack, 0) !== total
+  )
+    throw Error('Table balance error')
+}
+
 export function buildService(db, pass, signal, secure = false, moderatorId = '') {
   const get = (sql, ...a) => db.prepare(sql).get(...a)
   const run = (sql, ...a) => db.prepare(sql).run(...a)
@@ -48,6 +86,13 @@ export function buildService(db, pass, signal, secure = false, moderatorId = '')
     for (const r of Object.values(data.rooms)) {
       if (r.tables) r.seats = r.tables.flatMap((t) => t.seats)
       if (r.cfg.tourney) r.hostSince ||= Date.now()
+      if (!r.closed && !r.integrityVersion) {
+        // Adopt in-flight hands from before the integrity upgrade once.
+        for (const t of activeTables(r)) if (t.hand) t.dealHash = dealHash(t.hand)
+        for (const p of r.seats) delete p.request
+        if (!r.cfg.tourney) r.pending = r.pending.filter((q) => !r.ledger[q.id])
+        r.integrityVersion = 1
+      }
     }
     return data
   }
@@ -60,6 +105,7 @@ export function buildService(db, pass, signal, secure = false, moderatorId = '')
       )) {
         const body = JSON.stringify(value)
         if (cache.get(kind + id) === body) continue
+        if (kind === 'rooms') verifyRoom(value)
         run('INSERT OR REPLACE INTO entities VALUES(?,?,?)', kind, id, body)
         cache.set(kind + id, body)
       }
@@ -209,14 +255,33 @@ export function buildService(db, pass, signal, secure = false, moderatorId = '')
   const canSee = (r, id) =>
     !r.kicked.includes(id) &&
     (member(r, id) || r.cfg.public || (r.club && state.clubs[r.club]?.people.includes(id)))
+  // A departed account only owns the chips the server recorded on exit.
+  // A legacy withdrawal without an unambiguous balance cannot fund a new seat.
+  function returnStack(r, id) {
+    if (r.cfg.tourney || !Object.hasOwn(r.ledger, id)) return undefined
+    return r.ledger[id].reserved ?? 0
+  }
+  function checkBuyIn(r, id, amount) {
+    const balance = returnStack(r, id)
+    if (balance === undefined) check(valid(amount, r.cfg.min, r.cfg.max), 'Check the buy-in limits.')
+    else
+      check(
+        Number.isSafeInteger(balance) && balance > 0 && amount === balance,
+        'Only your remaining table chips can be used.',
+      )
+  }
   function seat(r, id, name, pos, amount, bot = false) {
+    checkBuyIn(r, id, amount)
     check(!r.seats.some((p) => p.id === id || p.pos === pos), 'That seat is taken. Select another seat.')
     check(!r.cfg.tourney || !r.started, 'Registration has closed.')
     check(valid(pos, 0, capacity(r) - 1), 'No open seat.')
     const p = { id, name, pos, stack: amount, bank: r.cfg.bank, bot, away: false }
     r.seats.push(p)
     const row = (r.ledger[id] ||= { id, name, input: 0, out: 0 })
-    row.input += amount
+    if (row.reserved !== undefined) {
+      row.out -= row.reserved
+      delete row.reserved
+    } else row.input += amount
     r.pending = r.pending.filter((q) => q.id !== id)
     if (r.host !== id) notify(id, 'You have a seat at ' + r.cfg.name, r.code)
   }
@@ -232,6 +297,7 @@ export function buildService(db, pass, signal, secure = false, moderatorId = '')
       'A tournament seat stays active until elimination.',
     )
     r.ledger[p.id].out += p.stack
+    if (!r.cfg.tourney) r.ledger[p.id].reserved = p.stack
     r.seats = r.seats.filter((x) => x !== p)
     roles.drop(r, p.id)
     if (calls.has(r.code)) calls.get(r.code).delete(p.id)
@@ -275,6 +341,7 @@ export function buildService(db, pass, signal, secure = false, moderatorId = '')
     const base = {
       ...summary(r, id),
       count: r.count,
+      returnStack: r.seats.some((p) => p.id === id) ? undefined : returnStack(r, id),
       paused: r.paused,
       nextAt: r.nextAt,
       hasAccess: full,
@@ -295,7 +362,7 @@ export function buildService(db, pass, signal, secure = false, moderatorId = '')
       hand: view(t.hand, id),
       event: r.cfg.tourney ? eventView(r, id) : undefined,
       chat: (t.chat || []).filter((m) => !u.blocked.includes(m.from)),
-      ledger: Object.values(r.ledger),
+      ledger: Object.values(r.ledger).map(({ id, name, input, out }) => ({ id, name, input, out })),
     }
   }
   function season() {
@@ -348,6 +415,7 @@ export function buildService(db, pass, signal, secure = false, moderatorId = '')
   }
   function archive(r) {
     const h = r.hand
+    verifyDeal(r)
     if (!h?.done || r.saved === h.number) return
     r.saved = h.number
     if (!r.cfg.tourney) ringResult(db, state.users, r.code, h)
@@ -758,6 +826,7 @@ export function buildService(db, pass, signal, secure = false, moderatorId = '')
         count: 0,
         kicked: [],
         ledger: {},
+        integrityVersion: 1,
         closed: false,
       })
       if (a.password) r.lock = pass(text(a.password, 50, 4), code).toString('hex')
@@ -811,7 +880,7 @@ export function buildService(db, pass, signal, secure = false, moderatorId = '')
         !r.lock || member(r, id) || pass(text(a.password, 50), r.code).toString('hex') === r.lock,
         'Incorrect room password.',
       )
-      check(valid(a.stack, c.min, c.max), 'Check the buy-in limits.')
+      checkBuyIn(r, id, a.stack)
       check(!c.tourney || r.seats.length < cap, 'Tournament full.')
       const pos =
         r.seats.length === cap
@@ -860,7 +929,7 @@ export function buildService(db, pass, signal, secure = false, moderatorId = '')
       }
     } else if (op === 'bot') {
       admin()
-      check(!c.tourney || !r.started, 'Registration has closed.')
+      check(!r.started, 'Add practice bots before the first hand.')
       const pos = Array.from({ length: cap }, (_, i) => i).find((i) => !r.seats.some((p) => p.pos === i))
       check(pos !== undefined, 'Table full.')
       seat(r, 'bot' + uid(4), 'Bot ' + (pos + 1), pos, c.stack, true)
@@ -926,31 +995,8 @@ export function buildService(db, pass, signal, secure = false, moderatorId = '')
         check(!c.tourney, 'Finish the tournament first.')
         me.exit = !me.exit
       } else leave(r, me)
-    } else if (op === 'refill') {
-      check(
-        me && !c.tourney && !live(r) && me.stack < c.stack,
-        'Refill between hands, below the starting stack.',
-      )
-      if (host || !c.approval) {
-        r.ledger[id].input += c.stack - me.stack
-        me.stack = c.stack
-      } else {
-        me.request = true
-        notify(r.host, u.name + ' requested a refill.', r.code)
-      }
-    } else if (op === 'stack') {
-      admin()
-      const p = target()
-      check(
-        !live(r) && !c.tourney && valid(a.amount, 0, 10000000),
-        'Adjust stacks between hands in ring games.',
-      )
-      const v = a.amount - p.stack
-      r.ledger[p.id][v < 0 ? 'out' : 'input'] += Math.abs(v)
-      p.stack = a.amount
-      p.request = false
-      r.chat.push({ from: id, name: 'Host', msg: p.name + ' stack set to ' + p.stack })
-      r.chat = r.chat.slice(-100)
+    } else if (op === 'refill' || op === 'stack') {
+      check(false, 'Stack changes and refills are disabled.')
     } else if (op === 'cohost' || op === 'uncohost' || (op === 'transfer' && c.tourney)) {
       roles.manage(r, id, a.id, op)
     } else if (op === 'kick' || op === 'transfer') {
@@ -1065,6 +1111,7 @@ export function buildService(db, pass, signal, secure = false, moderatorId = '')
       }
       for (const t of activeTables(r)) {
         if (due(t) > now) continue
+        verifyDeal(t)
         commit(() => {
           const h = t.hand
           if (h.vote) vote(t, h.vote[0], false)
@@ -1129,6 +1176,12 @@ export function buildService(db, pass, signal, secure = false, moderatorId = '')
   ]
   function processRequest(a, req, res) {
     check(a && typeof a.op === 'string', 'Invalid action.')
+    const fields = playFields.get(a.op)
+    if (fields)
+      check(
+        Object.keys(a).every((k) => k === 'op' || k === 'code' || fields.includes(k)),
+        'Unexpected play data.',
+      )
     if (['recovery', 'deleteProfile'].includes(a.op)) {
       const user = session(req).u
       const auth = user && get('SELECT hash,salt FROM accounts WHERE id=?', user.id)
@@ -1142,6 +1195,7 @@ export function buildService(db, pass, signal, secure = false, moderatorId = '')
     }
     // Resolve expired leases before authorizing actions from a returning host.
     const targetRoom = typeof a.code === 'string' && own(state.rooms, a.code)
+    if (targetRoom && (fields || !readonly.includes(a.op))) verifyRoom(targetRoom)
     if (targetRoom && roles.due(targetRoom) <= Date.now()) commit(() => roles.migrate(targetRoom))
     const fn = () => handler(a, req, res)
     if (readonly.includes(a.op)) {

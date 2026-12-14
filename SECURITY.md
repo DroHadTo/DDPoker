@@ -17,3 +17,13 @@ The service stores messages, hand histories and reports for play and moderation.
 Operators should restrict database access, monitor free quotas, back up and test restores privately, review retained data, handle deletion requests and appoint moderators by verified player ID only. No account name or first user grants operator privileges. The hosting provider may process IP addresses and operational metadata.
 
 Set DD_MODERATOR_ID privately on the server to the verified account ID of the operator. The default is no moderator. An assigned moderator can review submitted reports in Settings, dismiss reports or suspend and reinstate an account. Never select a moderator from an unverified username.
+
+## Game integrity
+
+The server authenticates each player and checks the room, seat, turn, hand and permitted action. The browser sends betting decisions. The server owns the shuffle, hole cards, board, blinds, chips, side pots, settlement and ratings. Hosts can manage the room. No host, co-host or player has a stack-edit or refill permission.
+
+Each deal has a private SHA-256 checksum over its initial seats and cards, including the order of future draws. The server checks the reconstructed draw order, all 52 cards and chip balances before committing play. A failed check aborts the transaction. This detects inconsistent state. An operator with permission to change both the server and its data remains trusted. The checksum does not prove shuffle fairness to outside observers.
+
+An account can buy in once per ring table. A seat request and any later approval must both respect the recorded balance. A person with multiple accounts could still take multiple seats. Use passwords, host approval and known participants for private games. Report suspected collusion privately without posting player records or recovery keys.
+
+Deploy only a tested revision. Keep client files pinned to its full commit hash and verify the Worker and asset contents after publishing. Restrict repository write and deployment permissions and use multifactor authentication on operator accounts.

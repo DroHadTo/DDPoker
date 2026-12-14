@@ -1,4 +1,4 @@
-import { randomInt } from 'node:crypto'
+import { randomInt, createHash } from 'node:crypto'
 
 export const deck = Array.from('SHCD', (s) =>
   ['A', 2, 3, 4, 5, 6, 7, 8, 9, 10, 'J', 'Q', 'K'].map((v) => v + s),
@@ -94,6 +94,73 @@ function move(p, n) {
 function note(h, text) {
   h.events.push({ text, board: [...h.board], second: [...h.second], pot: pot(h) })
 }
+const cardSet = new Set(deck)
+const chips = (n) => Number.isSafeInteger(n) && n >= 0
+
+// Recover the exact remaining draw order at the end of the hole-card deal.
+// Two boards draw alternately by street. A shared prefix was drawn only once.
+export function dealHash(h) {
+  const shared = h.shared ?? 0
+  const order = []
+  if (
+    ![0, 3, 4].includes(shared) ||
+    shared > h.second.length ||
+    ![0, 3, 4, 5].includes(h.board.length) ||
+    (h.second.length && h.second.length !== h.board.length) ||
+    h.second.slice(0, shared).some((v, i) => v !== h.board[i])
+  )
+    throw Error('Board integrity error')
+  for (const [from, to] of [
+    [0, 3],
+    [3, 4],
+    [4, 5],
+  ]) {
+    order.push(...h.board.slice(from, to))
+    if (from >= shared) order.push(...h.second.slice(from, to))
+  }
+  order.push(...h.deck)
+  const cards = [...order, ...h.players.flatMap((p) => p.cards)]
+  if (
+    cards.length !== 52 ||
+    new Set(cards).size !== 52 ||
+    cards.some((c) => !cardSet.has(c)) ||
+    h.players.some((p) => p.cards.length !== (h.game === 'nlh' ? 2 : 4))
+  )
+    throw Error('Deck integrity error')
+  const seats = h.players.map((p) => [p.id, p.pos, p.initial, p.cards])
+  return createHash('sha256')
+    .update(JSON.stringify([h.number, h.game, h.dealer, h.sb, h.bb, seats, order]))
+    .digest('hex')
+}
+
+// Kept on the server table, never in a hand view, replay or client request.
+export function verifyDeal(t) {
+  const h = t.hand
+  if (!h) return
+  if (dealHash(h) !== t.dealHash) throw Error('Deal integrity error')
+  if (
+    h.players.length < 2 ||
+    h.players.length > 10 ||
+    new Set(h.players.map((p) => p.id)).size !== h.players.length
+  )
+    throw Error('Seat integrity error')
+  let initial = 0,
+    current = 0
+  for (const p of h.players) {
+    if (
+      ![p.initial, p.paid, p.put, p.stack].every(chips) ||
+      p.put > p.paid ||
+      p.paid > p.initial ||
+      (!h.done &&
+        (p.stack + p.paid !== p.initial || t.seats.find((s) => s.id === p.id)?.stack !== p.initial))
+    )
+      throw Error('Player balance error')
+    initial += p.initial
+    current += p.stack + (h.done ? 0 : p.paid)
+  }
+  if (!chips(initial) || current !== initial) throw Error('Pot integrity error')
+}
+
 export function start(r, rand = randomInt, now = Date.now()) {
   check(!r.hand || r.hand.done, 'A hand is already running.')
   const players = r.seats
@@ -158,6 +225,7 @@ export function start(r, rand = randomInt, now = Date.now()) {
   if (c.ante) note(h, `Ante · ${c.ante} each`)
   for (let i = 0; i < (c.game === 'nlh' ? 2 : 4); i++)
     for (let j = 1; j <= n; j++) players[(d + j) % n].cards.push(h.deck.pop())
+  r.dealHash = dealHash(h)
   h.bomb = c.bomb > 0 && (r.eventRound || h.number) % c.bomb === 0
   let last = b
   if (h.bomb) {

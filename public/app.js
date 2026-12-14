@@ -306,6 +306,7 @@ function create(tourney = false) {
   <details><summary>Advanced settings ${icon('ChevronDown')}</summary><div class="options">
   ${input('password', 'Optional table password', '', 'minlength="4" maxlength="50" autocomplete="off"', 'password')}
   <div class="fields">${num('clock', 'Turn seconds · 0 off', 30, 0, 600)}${num('bank', 'Time bank (s)', 30, 0, 300)}</div>
+  ${tourney ? '' : '<small>Ring games allow one buy-in per account. No top-ups or stack edits.</small>'}
   <div class="fields">${num('min', 'Min buy-in · 0 fixed', 0)}${num('max', 'Max buy-in · 0 fixed', 0)}</div>
   <div class="fields">${num('ante', 'Ante', 0, 0, 100000)}${num('bomb', 'Bomb pot every N hands', 0, 0, 100)}</div>
   ${toggle('auto', 'Automatic next hand', true)}${toggle('straddle', 'Forced straddle · 3+ seats')}${toggle('double', 'Double board')}${toggle('twice', 'Run it twice · unanimous vote')}${toggle('bounty', '7-2 showdown bounty · 1 BB each')}${toggle('observe', 'Allow spectators · public cards only')}${toggle('rabbit', 'Rabbit hunting')}${tourney ? '<input type="hidden" name="tourney" value="yes">' : toggle('tourney', 'Tournament freezeout', false)}
@@ -598,7 +599,7 @@ function seats() {
         ? `<button class="player" data-do="${p.bot ? 'manage' : 'player:' + p.id}">${avatar(p)}${blind ? '<em>' + blind + '</em>' : ''}
     <strong>${esc(p.name)}</strong><b>${fmt(a && !h.done ? a.stack : p.stack)}</b></button>
     ${a && !a.fold && (!isMe || h.done) && (!h.done || (a.cards.some(Boolean) && !['hidden', 'mucked'].includes(a.disclosure))) ? cards(a.cards) : ''}
-    <small>${active ? (isMe ? 'Your turn' : 'Acting') : win ? 'Winner' : p.away ? 'Away' : p.exit ? 'Leaving' : p.request ? 'Refill' : a && !h.done ? a.last || '' : p.online === false ? 'Offline' : ''}</small>`
+    <small>${active ? (isMe ? 'Your turn' : 'Acting') : win ? 'Winner' : p.away ? 'Away' : p.exit ? 'Leaving' : a && !h.done ? a.last || '' : p.online === false ? 'Offline' : ''}</small>`
         : btn('select:' + i, 'Seat ' + (i + 1), 'Plus', 'open')
     }
    </div>`
@@ -675,11 +676,9 @@ function controls() {
               : 'Round complete'
     } else if (host) {
       if (canDeal()) content += btn('deal', h ? 'Next hand' : 'Start game', 'Play', 'green')
-      if (r.seats.length < c.size && (!c.tourney || !r.started))
-        content += btn('bot', 'Add bot', 'Dices', 'outline')
+      if (r.seats.length < c.size && !r.started) content += btn('bot', 'Add bot', 'Dices', 'outline')
       if (r.seats.length < c.size) content += btn('invite', 'Invite', 'UserPlus', 'outline')
     } else if (me) content += 'Waiting for the host'
-    if (me && !c.tourney && me.stack < c.stack) content += btn('refill', 'Refill', '', 'outline')
     if (choices) content = choices + content.replace('Waiting for the host', '')
     if (h) content += btn('result', 'Result', 'Trophy', 'flat')
     if (h && c.rabbit && !h.showdown && h.board.length < 5 && me)
@@ -905,11 +904,14 @@ function rules() {
 }
 function joinForm(preferred) {
   const c = r.cfg
+  if (r.returnStack === 0) return empty('No chips left at this table. Join a new game to play again.')
+  const fixed = r.returnStack ?? (c.min === c.max ? c.stack : undefined)
   const spots = Array.from({ length: c.field || c.size }, (_, i) => i).filter(
     (i) => !r.seats.some((p) => p.pos === i),
   )
   return `<form id="join">${!c.tourney && spots.length ? '<label>Seat<select name="pos">' + spots.map((i) => `<option value="${i}" ${i === preferred ? 'selected' : ''}>Seat ${i + 1}</option>`).join('') + '</select></label>' : ''}
- ${num('stack', c.min === c.max ? 'Starting chips' : 'Free chips · ' + c.min + ' to ' + c.max, c.stack, c.min, c.max)}
+ ${fixed !== undefined ? '<div>' + (r.returnStack ? 'Your remaining chips' : 'Starting chips') + ' · <strong>' + fmt(fixed) + '</strong><input type="hidden" name="stack" value="' + esc(fixed) + '"></div>' : num('stack', 'Free chips · ' + c.min + ' to ' + c.max, c.stack, c.min, c.max)}
+ ${c.tourney ? '' : '<small>One buy-in per account. If you leave, you keep your remaining chips here.</small>'}
  ${r.locked && !r.hasAccess ? input('password', 'Table password', '', 'required', 'password') : ''}
  ${submit(spots.length ? (c.approval ? 'Request seat' : 'Take seat') : 'Join waitlist', 'LogIn')}</form>`
 }
@@ -932,7 +934,7 @@ function manage() {
    .join('')}
  ${staff ? `<div class="buttons">${!r.champion && (!r.event || r.started) ? btn('pause', r.paused ? 'Resume' : 'Pause after hand', r.paused ? 'Play' : 'Pause', 'outline') : ''}${!r.cfg.tourney && !playing ? btn('configure', 'Rules', 'Settings', 'outline') : ''}${host && !playing && (!r.event || !r.started || r.champion) ? btn('close', 'End table', '', 'danger') : ''}</div>` : ''}
  ${me && (!r.event || !r.started) ? `<div class="buttons">${!r.cfg.tourney ? btn('away', me.away ? 'Return' : 'Sit out', '', 'outline') : ''}${btn('leave', me.exit ? 'Stay seated' : playing ? 'Leave after hand' : 'Leave seat', '', 'outline')}</div>` : ''}
- ${r.seats.map((p) => `<div class="friend">${avatar(p)}<strong>${esc(p.name)} ${p.request ? '· refill requested' : ''}</strong>${host && (!r.event || (p.id !== u.id && !r.started)) ? btn('editSeat:' + p.id, 'Manage', '', 'flat') : ''}</div>`).join('')}`,
+ ${r.seats.map((p) => `<div class="friend">${avatar(p)}<strong>${esc(p.name)}</strong>${host && p.id !== u.id && (!r.event || !r.started) ? btn('editSeat:' + p.id, 'Manage', '', 'flat') : ''}</div>`).join('')}`,
     'manage',
   )
 }
@@ -1416,7 +1418,7 @@ async function click(action) {
     const p = r.seats.find((xp) => xp.id === x)
     return popup(
       esc(p.name),
-      `${!r.cfg.tourney ? '<form id="stack">' + input('id', '', x, '', 'hidden') + num('amount', 'Free chips', p.request ? r.cfg.stack : p.stack) + submit('Update stack') + '</form>' : ''}<div class="buttons">${!p.bot ? (r.event ? btn('role:' + x, 'Host roles', '', 'outline') : btn('transfer:' + x, 'Make host', '', 'outline')) : ''}${btn('kick:' + x, 'Remove', '', 'danger')}</div>`,
+      `<div class="buttons">${!p.bot ? (r.event ? btn('role:' + x, 'Host roles', '', 'outline') : btn('transfer:' + x, 'Make host', '', 'outline')) : ''}${btn('kick:' + x, 'Remove', '', 'danger')}</div>`,
     )
   }
   if (k === 'configure')
@@ -1589,7 +1591,6 @@ document.addEventListener('submit', (e) => {
       return
     }
     if (k === 'configure') return send(k, config(form))
-    if (k === 'stack') a.amount = +a.amount
     if (k === 'joinClub') a.key = a.key.trim().toUpperCase()
     await send(k, a)
     if (k === 'friend') toast('Request sent')

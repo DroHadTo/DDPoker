@@ -12,7 +12,7 @@ Share the link from **Invite friends**, for example `https://ddcompanion.com/gam
 
 [Grand leaderboard](https://ddcompanion.com/games/DDPoker#leaderboard) is public. It shows rank, alias, skill level, result count and rating. Players can opt in to using their username via **Profile**. The monthly public tournament list is a separate opt-in feature. In **Statistics**, each player can review private results, placement history, achievements and rating changes. A recovery key can be generated in **Profile**. Store it privately before you lose access.
 
-- Every player starts at 1,000. Each completed tournament contributes one finish, including private events. Each regular hand counts separately by net chips, with equal finishes sharing a place. This keeps a host's buy-in and stack edits outside the score calculation.
+- Every player starts at 1,000. Each completed tournament contributes one finish, including private events. Each regular hand counts separately by net chips, with equal finishes sharing a place.
 - Each result is compared with every other human in that game using their starting Elo ratings. The average difference between actual and expected outcomes is multiplied by 40 in tournaments or 8 in a regular hand and rounded. A tie is half a win. Bot-only practice contributes to personal results and leaves ratings unchanged.
 - Skill is provisional before five rated games, then Bronze below 1,000, Silver from 1,000, Gold from 1,100, Platinum from 1,200 and Diamond from 1,350. These are entertainment ratings. Private play, repeated opponents and small samples can affect them.
 - Existing archived hands and completed tournaments are imported once. An unfinished tournament earns its rating only when it ends.
@@ -22,6 +22,10 @@ Share the link from **Invite friends**, for example `https://ddcompanion.com/gam
 At an all-in showdown every live hand is tabled. In other contested showdowns, the final river aggressor shows first, or the first live seat left of the dealer on a checked river. All pot winners show, including side and split pots. Other live players can show or muck. When everyone else folds, the winner can keep their cards private. Folded hands stay hidden. The house rules follow [Poker TDA rules 13–19](https://www.pokertda.com/view-poker-tda-rules/) with automated tabling and settlement.
 
 **Show cards** reveals the entire hand to the table and to players reviewing the replay. **Muck** keeps it private. Doing nothing also keeps optional cards private. Tap your cards or the board to enlarge them.
+
+## Table chips
+
+Each ring table allows one initial buy-in per account within the table's starting limits. Nobody can edit a stack or refill it. Leave a seat and the server sets aside your remaining chips for that table, even if they fall outside the initial limits. Returning restores exactly that amount. If you run out, start or join another game. At older tables, a previous exit without a recorded balance also requires a new game. Add practice bots before the first deal.
 
 ## Tournaments
 
@@ -37,7 +41,7 @@ The creator hosts that event. For 14 players choose a field of at least 14 and 1
 - Use **Transfer host** to hand over immediately, including mid-hand or after elimination. This passes the role without moving chips or changing anyone's seat. An eliminated host can watch and continue managing the event.
 - If the host stops checking in for 90 seconds, a connected co-host takes priority, followed by the longest-connected active player. Keep the tournament open in the foreground. Putting a phone to sleep can interrupt check-ins. If nobody qualifies, the server waits for an eligible player to reconnect.
 - Hands and clocks continue without the host. A deliberate pause applies after the current hands and stays in place until a host or co-host resumes. Returning after a handoff does not restore the old role.
-- Host controls apply only within that event. They never grant access to hidden cards, private profiles, deck order, tournament stack edits or results changes.
+- Host controls apply only within that event. They never grant access to hidden cards, private profiles, deck order, stack edits or results changes.
 
 Monthly UTC standings count public freezeouts with at least four players and no bots. One point per opponent outlasted and five bonus points for first place. Listing your rank is optional. Rankings are for entertainment, with no prizes.
 

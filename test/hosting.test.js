@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { fixture, setup } from './support.js'
-import { deck } from '../engine.js'
+import { dealHash, deck } from '../engine.js'
 import { GRACE } from '../hosting.js'
 
 const options = { ...setup, tourney: true, size: 3, field: 14, clock: 300, bank: 0 }
@@ -89,13 +89,15 @@ test('Knocked-out host can spectate, pause and transfer after a merge without se
   const r = JSON.parse(
     db.prepare("SELECT body FROM entities WHERE kind='rooms' AND id=?").get(code).body,
   )
-  for (const { hand: h } of r.tables) {
+  for (const t of r.tables) {
+    const h = t.hand
     const loser = h.players.find((p) => p.id === host.me.id) || h.players[0]
     loser.cards = ['2C', '7S']
     h.players.find((p) => p !== loser).cards = ['AH', 'AD']
     const board = ['AS', 'KS', '9H', '3D', '8C']
     const used = [...board, ...h.players.flatMap((p) => p.cards)]
     h.deck = board.concat(deck.filter((card) => !used.includes(card)))
+    t.dealHash = dealHash(h)
   }
   db.prepare("UPDATE entities SET body=? WHERE kind='rooms' AND id=?").run(JSON.stringify(r), code)
   restart()
