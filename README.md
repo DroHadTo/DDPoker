@@ -23,7 +23,7 @@ Signed-in players can open **Watch live** in the lobby and choose a public or pr
 
 From the flop through the river, your hand label shows the best hand you can make with the current board. Each board is evaluated separately. In Omaha this uses exactly two pocket cards and three community cards. The label makes no prediction about opponents.
 
-Percentages appear only during a face-up all-in with betting closed and cards still to come. They estimate the share of the main pot, including ties, split boards and qualifying low hands. Side pots and odd chips are excluded. Before the flop, ≈ marks 4,000 simulated boards. From the flop on, the browser counts every possible remaining runout using only exposed cards. The server deals each remaining street three seconds apart. The results stay visible for at least 15 seconds before another deal. Tap a winning amount for details, including returned bets.
+Percentages appear only during a face-up all-in with betting closed and cards still to come. They estimate the share of the main pot, including ties, split boards and qualifying low hands. Side pots and odd chips are excluded. Before the flop, ≈ marks 4,000 simulated boards. From the flop on, the browser counts every possible remaining runout using only exposed cards. The server deals each remaining street five seconds apart. A showdown stays visible for 20 seconds and a hand won by folds for 15, so every revealed hand and payout can be read before the next deal. A host can lengthen the hold up to two minutes. Tap a winning amount for details, including returned bets.
 
 ## What other players see
 

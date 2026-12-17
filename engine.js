@@ -19,7 +19,6 @@ export const SHOWDOWN_MS = 20000
 export const STREET_MS = 5000
 export const MIN_HOLD = 5000
 export const LEVEL_LIMIT = 40
-export const AWAY_MS = 45000
 const total = (arr) => arr.reduce((a, b) => a + b, 0)
 const rank = (card) => ({ A: 14, K: 13, Q: 12, J: 11 })[card[0]] || Number(card.slice(0, -1))
 const pack = (a) => a.reduce((v, r) => 15 * v + r, 0)

@@ -175,18 +175,21 @@ test('Revealing a hand at showdown keeps private cards private for others', (t) 
   }
   const hidden = room.hand.players.find((p) => p.disclosure === 'hidden')
   if (!hidden) return
-  const before = guest.send('room', { code })
+  const owner = hidden.id === f.host.me.id ? host : guest
+  const other = owner === host ? guest : host
+  // Before the reveal the other player sees no cards for that seat.
+  const before = other.send('room', { code })
   assert.deepEqual(
     before.hand.players.find((p) => p.id === hidden.id).cards,
     [null, null],
   )
-  const owner = hidden.id === f.host.me.id ? host : guest
-  owner.send('disclose', { code, number: room.hand.number, show: true })
-  const after = guest.send('room', { code })
+  // The owner always sees their own cards.
   assert.ok(
-    after.hand.players.find((p) => p.id === hidden.id).cards.every(Boolean) ||
-      hidden.id === f.guest.me.id,
+    owner.send('room', { code }).hand.players.find((p) => p.id === hidden.id).cards.every(Boolean),
   )
+  owner.send('disclose', { code, number: room.hand.number, show: true })
+  const after = other.send('room', { code })
+  assert.ok(after.hand.players.find((p) => p.id === hidden.id).cards.every(Boolean))
 })
 
 test('The last-hand recap is visible to members after the next deal', (t) => {
