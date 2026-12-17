@@ -649,7 +649,8 @@ export function buildService(db, pass, signal, secure = false, moderatorId = '')
     if (!h?.done || r.saved === h.number) return
     r.saved = h.number
     if (!r.cfg.tourney) ringResult(db, state.users, r.code, h)
-    const compact = { ...h, deck: [] }
+    // The nested recap duplicates this hand; the replay rebuilds it from the record.
+    const compact = { ...h, deck: [], recap: undefined }
     run('INSERT INTO hands VALUES(?,?,?)', r.code, h.number, JSON.stringify(compact))
     for (const p of h.players) {
       const u = state.users[p.id]
@@ -1191,7 +1192,7 @@ export function buildService(db, pass, signal, secure = false, moderatorId = '')
       disclose(t.hand, id, a.number, a.show)
       run(
         'UPDATE hands SET data=? WHERE room=? AND num=?',
-        JSON.stringify({ ...t.hand, deck: [] }),
+        JSON.stringify({ ...t.hand, deck: [], recap: undefined }),
         r.code,
         t.hand.number,
       )
