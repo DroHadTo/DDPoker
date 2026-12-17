@@ -55,6 +55,7 @@ const cards = (a, best) => {
     .join('')}</div>`
 }
 const mark = () => sprite(30, 1891, 65, 58, 'mark', 'Doginal Dogs')
+const BOT_TIERS = ['easy', 'medium', 'hard']
 const botName = (p) => 'Bot ' + (p.pos + 1)
 const botLabel = (level) => ({ easy: 'Easy', medium: 'Medium', hard: 'Hard' })[level] || 'Medium'
 const botLevelOf = (p) => (p.level === 'easy' || p.level === 'hard' ? p.level : 'medium')
@@ -1320,7 +1321,7 @@ function editSeatPanel(id) {
   if (!p) return toast('Seat unavailable.')
   const levels =
     p.bot && !r.started
-      ? `<div class="botPicks tight">${['easy', 'medium', 'hard']
+      ? `<div class="botPicks tight">${BOT_TIERS
           .map(
             (lv) =>
               btn(
@@ -1785,7 +1786,7 @@ async function click(action) {
       rabbit: true,
     })
     for (let i = 0; i < 3; i++)
-      await api('bot', { code: room.code, level: ['easy', 'medium', 'hard'][i] })
+      await api('bot', { code: room.code, level: BOT_TIERS[i] })
     await api('deal', { code: room.code })
     return openRoom(room.code)
   }
@@ -1958,7 +1959,7 @@ async function click(action) {
   if (k === 'botLevel') {
     const [id, level] = String(x).split('|')
     const p = r.seats.find((s) => s.id === id)
-    if (!p || !['easy', 'medium', 'hard'].includes(level)) return toast('Difficulty unavailable.')
+    if (!p || !BOT_TIERS.includes(level)) return toast('Difficulty unavailable.')
     await send('botLevel', { id, level })
     return editSeatPanel(id)
   }

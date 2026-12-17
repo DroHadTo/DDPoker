@@ -819,7 +819,7 @@ function botEquity(v, trials, rand) {
   }
   return total / trials
 }
-function equityOf(v, level, tuning, rand) {
+function equityOf(v, tuning, rand) {
   const opponents = Math.max(1, v.players.filter((p) => p.index !== v.index && !p.fold).length)
   if (!tuning.sims) {
     const { high } = evaluate(v.hole, v.board)
@@ -852,7 +852,8 @@ export function botAction(h, seat, rand = randomInt) {
   if (index < 0) return { type: 'call', number: h.number, turn: h.turn }
   const v = botView(h, index),
     l = v.limits,
-    tuning = BOT_TUNING[botLevel(seat?.level)]
+    level = botLevel(seat?.level),
+    tuning = BOT_TUNING[level]
   const action = (type, amount) => ({ type, amount, number: v.number, turn: v.turn })
   const check = () => action('call')
   if (!l) return check()
@@ -867,19 +868,20 @@ export function botAction(h, seat, rand = randomInt) {
     const open = Math.max(0.1, tuning.open - loosen)
     const call = Math.max(0.05, tuning.call - loosen)
     const allInCall = owed >= v.players[v.index].stack
-    if (!owed) return strength >= open && l.raise && rand(100) < tuning.raise * 100
-      ? action('raise', betSize(v, l, 0.6))
-      : check()
+    if (!owed)
+      return strength >= open && l.raise && rand(100) < tuning.raise * 100
+        ? action('raise', betSize(v, l, 0.6))
+        : check()
     if (strength >= open + 0.12 && l.raise) {
       if (rand(100) < tuning.raise * 100) return action('raise', betSize(v, l, 0.7))
       return check()
     }
     if (strength >= call && !(allInCall && strength < open)) return check()
     // Easy calls too much with weak hands; the tighter tiers fold.
-    if (botLevel(seat?.level) === 'easy' && rand(100) < 22) return check()
+    if (level === 'easy' && rand(100) < 22) return check()
     return action('fold')
   }
-  const equity = equityOf(v, botLevel(seat?.level), tuning, rand)
+  const equity = equityOf(v, tuning, rand)
   const potOdds = owed > 0 ? owed / (v.pot + owed) : 0
   const draw = drawOuts(v.hole, v.board).draw
   const strong = equity > 0.62,
