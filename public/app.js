@@ -396,7 +396,7 @@ function blindEditor() {
   return `<fieldset class="blinds"><legend>Blind schedule</legend>
   <div class="blindTop"><small>Each level ends after its minutes or hands, whichever comes first. The final level repeats until the game ends.</small></div>
   <div id="levels">${levels.map((l, i) => levelRow(l, i, levels.length)).join('')}</div>
-  <div class="buttons levelActions">${btn('levelAdd', 'Add level', 'Plus', 'outline')}${btn('levelPreset:standard', 'Standard', '', 'flat')}${btn('levelPreset:turbo', 'Turbo', '', 'flat')}${btn('levelPreset:hands', 'Per hands', '', 'flat')}</div>
+  <div class="buttons levelActions">${btn('levelAdd', 'Add level', 'Plus', 'outline')}${btn('levelPreset:standard', 'Standard', '', 'flat', 'Time levels, doubling blinds')}${btn('levelPreset:turbo', 'Turbo', '', 'flat', 'Faster time levels')}${btn('levelPreset:hands', 'Per hands', '', 'flat', 'End each level after a hand count')}</div>
   <input type="hidden" name="schedule" value="">
   <small class="blindNote">Leave both minutes and hands at 0 only on the last level. Every earlier level needs one or both.</small>
   </fieldset>`
@@ -435,8 +435,8 @@ function create(tourney = false) {
   <div class="fields"><label>Game<select name="game"><option value="nlh">No-Limit Hold’em</option><option value="plo">Pot-Limit Omaha</option><option value="hilo">Omaha Hi/Lo</option></select></label>
   <fieldset><legend>Seats</legend><div class="step">${btn('size:-1', '', 'Minus', 'flat', 'Fewer seats')}<output id="size">${tourney ? 10 : 6}</output>${btn('size:1', '', 'Plus', 'flat', 'More seats')}</div></fieldset></div>
   <div class="fields trio">${num('sb', 'Small blind', 5, 1, 50000)}${num('bb', 'Big blind', 10, 2, 100000)}${num('stack', 'Starting chips', 1000, 2)}</div>
+  ${blindEditor()}
   ${tourney ? `<div class="fields">${num('field', 'Max players', 30, 3, 100)}</div><small>Up to 10 seats per table. Players move automatically between rounds.</small>` : ''}
-  ${blindEditor(tourney)}
   ${toggle('approval', 'Host approval', true)}
   <details><summary>Advanced settings ${icon('ChevronDown')}</summary><div class="options">
   ${input('password', 'Optional table password', '', 'minlength="4" maxlength="50" autocomplete="off"', 'password')}
@@ -1730,6 +1730,8 @@ async function click(action) {
   }
   if (k === 'new' || k === 'tourney') {
     clubKey = x || ''
+    // Start every create screen from the preset, never a previous form's levels.
+    levels = null
     create(k === 'tourney')
     scrollTo(0, 0)
     return

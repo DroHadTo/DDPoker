@@ -231,3 +231,80 @@ test('A custom schedule survives a restart and keeps its level mark', (t) => {
   assert.equal(room.blinds.level, 0)
   assert.equal(levelAt({ cfg: room.cfg, started: room.levelStart, level: { i: 0, at: 0, hands: 0 } }).sb, 5)
 })
+
+test('A tournament created with a custom schedule uses it from the first round', (t) => {
+  const f = fixture()
+  let now = 1_800_000_000_000
+  t.mock.method(Date, 'now', () => now)
+  const host = f.client('TourneyHost')
+  const second = f.client('TourneyB')
+  const third = f.client('TourneyC')
+  const { code } = host.send('create', {
+    ...setup,
+    tourney: true,
+    size: 3,
+    field: 6,
+    schedule: [
+      { sb: 5, bb: 10, hands: 1 },
+      { sb: 20, bb: 40, hands: 1 },
+      { sb: 50, bb: 100 },
+    ],
+  })
+  for (const p of [second, third]) p.send('join', { code, stack: setup.stack })
+  const first = host.send('deal', { code })
+  // The tournament form no longer sends a single-timer level; the schedule seeds it.
+  assert.equal(first.hand.sb, 5)
+  assert.equal(first.hand.bb, 10)
+  assert.equal(first.blinds.levels, 3)
+  assert.equal(first.blinds.next.sb, 20)
+  // Every level is stored in the normalised shape and survives a restart.
+  assert.deepEqual(
+    first.cfg.schedule.map((l) => [l.sb, l.bb, l.hands, l.minutes]),
+    [
+      [5, 10, 1, 0],
+      [20, 40, 1, 0],
+      [50, 100, 0, 0],
+    ],
+  )
+  f.restart()
+  const again = host.send('room', { code })
+  assert.equal(again.cfg.schedule.length, 3)
+  assert.equal(again.hand.bb, 10)
+})
+
+test('A tournament schedule advances one level per round when levels end on hands', (t) => {
+  const f = fixture()
+  let now = 1_800_000_000_000
+  t.mock.method(Date, 'now', () => now)
+  const host = f.client('RoundHost')
+  const players = [host, f.client('RoundB'), f.client('RoundC')]
+  const { code } = host.send('create', {
+    ...setup,
+    tourney: true,
+    size: 3,
+    field: 6,
+    schedule: [
+      { sb: 5, bb: 10, hands: 1 },
+      { sb: 20, bb: 40, hands: 1 },
+      { sb: 50, bb: 100 },
+    ],
+  })
+  for (const p of players.slice(1)) p.send('join', { code, stack: setup.stack })
+  host.send('deal', { code })
+  const seen = []
+  for (let round = 0; round < 3; round++) {
+    let room = host.send('room', { code })
+    if (!room.hand || room.champion) break
+    seen.push(room.hand.bb)
+    // Fold the hand out, then wait past the result window so the next round deals.
+    while (!room.hand.done) {
+      const actor = room.hand.players[room.hand.actor].id
+      const who = players.find((p) => p.me.id === actor)
+      who.send('act', { code, type: 'fold', turn: room.hand.turn, number: room.hand.number })
+      room = host.send('room', { code })
+    }
+    now = Math.max(now, room.hand.showUntil) + 1
+    f.tick()
+  }
+  assert.deepEqual(seen.slice(0, 3), [10, 40, 100])
+})

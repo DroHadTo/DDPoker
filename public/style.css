@@ -4029,3 +4029,32 @@ dialog[data-key='manage'] {
     font-size: 16px;
   }
 }
+
+/* The blind schedule is a first-class setup section, not a hidden extra. */
+.blinds {
+  margin-block: 2px;
+}
+.blinds legend {
+  font-size: 1.02em;
+}
+.blinds .blindNote {
+  margin-top: 8px;
+  color: #c2b9a8;
+}
+@media (max-width: 720px) {
+  .blinds {
+    padding: 10px;
+  }
+  .blinds legend {
+    font-size: 1em;
+  }
+  .levelActions {
+    gap: 6px;
+  }
+  .levelActions button {
+    flex: 1 1 auto;
+    min-height: 42px;
+    font-size: 14px;
+    padding: 6px 8px;
+  }
+}
