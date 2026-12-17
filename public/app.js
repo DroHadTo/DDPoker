@@ -351,9 +351,8 @@ function head(title) {
   return `<div class="heading">${btn('go:Lobby', 'Lobby', 'ArrowLeft', 'flat')}<h1>${title}</h1></div>`
 }
 // Blind levels live in a small editable list. A preset only seeds the list; the
-// host can still add, duplicate, reorder-by-append or delete any level.
-let levels = null,
-  levelMode = 'off'
+// host can still add, duplicate or delete any level.
+let levels = null
 const PRESETS = {
   standard: (sb, bb) => [
     { sb, bb, minutes: 10 },
