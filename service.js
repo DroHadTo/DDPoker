@@ -10,6 +10,8 @@ import {
   start,
   vote,
   botAction,
+  botLevel,
+  BOT_LEVELS,
   view,
   limits,
   levelAt,
@@ -349,12 +351,13 @@ export function buildService(db, pass, signal, secure = false, moderatorId = '')
         'Only your remaining table chips can be used.',
       )
   }
-  function seat(r, id, name, pos, amount, bot = false) {
+  function seat(r, id, name, pos, amount, bot = false, level = '') {
     checkBuyIn(r, id, amount)
     check(!r.seats.some((p) => p.id === id || p.pos === pos), 'That seat is taken. Select another seat.')
     check(!r.cfg.tourney || !r.started, 'Registration has closed.')
     check(valid(pos, 0, capacity(r) - 1), 'No open seat.')
     const p = { id, name, pos, stack: amount, bank: r.cfg.bank, bot, away: false }
+    if (bot) p.level = botLevel(level)
     r.seats.push(p)
     const row = (r.ledger[id] ||= { id, name, input: 0, out: 0 })
     if (row.reserved !== undefined) {
@@ -475,6 +478,7 @@ export function buildService(db, pass, signal, secure = false, moderatorId = '')
       pos: p.pos,
       stack: p.stack,
       bot: p.bot,
+      level: p.bot ? botLevel(p.level) : undefined,
       away: p.away,
     })
     const {
@@ -573,7 +577,12 @@ export function buildService(db, pass, signal, secure = false, moderatorId = '')
         .map((p) => ({ ...p, ...player(p.id) })),
       seats: (full ? t.seats : r.seats).map((p) =>
         full
-          ? { ...p, pic: p.id === id ? u.pic : player(p.id).pic, online: p.bot || player(p.id).online }
+          ? {
+              ...p,
+              level: p.bot ? botLevel(p.level) : undefined,
+              pic: p.id === id ? u.pic : player(p.id).pic,
+              online: p.bot || player(p.id).online,
+            }
           : { pos: p.pos },
       ),
     }
@@ -1174,9 +1183,21 @@ export function buildService(db, pass, signal, secure = false, moderatorId = '')
     } else if (op === 'bot') {
       admin()
       check(!r.started, 'Add practice bots before the first hand.')
+      const level = botLevel(a.level)
+      check(
+        a.level === undefined || BOT_LEVELS.includes(a.level),
+        'Choose an easy, medium or hard bot.',
+      )
       const pos = Array.from({ length: cap }, (_, i) => i).find((i) => !r.seats.some((p) => p.pos === i))
       check(pos !== undefined, 'Table full.')
-      seat(r, 'bot' + uid(4), 'Bot ' + (pos + 1), pos, c.stack, true)
+      seat(r, 'bot' + uid(4), 'Bot ' + (pos + 1), pos, c.stack, true, level)
+    } else if (op === 'botLevel') {
+      admin()
+      const p = target()
+      check(p.bot && !r.started, 'Choose a bot before the first hand.')
+      check(BOT_LEVELS.includes(a.level), 'Choose an easy, medium or hard bot.')
+      p.level = a.level
+      p.name = 'Bot ' + (p.pos + 1) + ' · ' + a.level[0].toUpperCase() + a.level.slice(1)
     } else if (op === 'chat') {
       t.chat ||= []
       t.chat.push({ from: id, name: u.name, msg: text(a.msg, 250, 1), at: Date.now() })
@@ -1380,7 +1401,7 @@ export function buildService(db, pass, signal, secure = false, moderatorId = '')
             const p = h.players[h.actor],
               s = t.seats.find((x) => x.id === p.id)
             const a = s.bot
-              ? botAction(h)
+              ? botAction(h, s)
               : { type: limits(h).call ? 'fold' : 'call', number: h.number, turn: h.turn }
             act(t, p.id, a)
           }

@@ -683,11 +683,224 @@ function finish(r, now) {
     r.champion = r.seats.find((p) => p.stack > 0).name
   if (r.cfg.auto && !r.champion && !r.paused) r.nextAt = h.showUntil
 }
-export function botAction(h) {
-  const l = limits(h),
-    v = randomInt(100)
-  const type = l.call && v < 16 ? 'fold' : l.raise && v > 87 && h.bet <= h.bb * 4 ? 'raise' : 'call'
-  return { type, number: h.number, turn: h.turn, amount: l.min }
+// Bots read a restricted view: their own hole cards plus public table state.
+// Opponent hole cards and the undealt deck are never part of this projection.
+export function botView(h, index) {
+  const me = h.players[index]
+  return {
+    hole: me.cards,
+    board: h.board,
+    second: h.second,
+    stage: h.stage,
+    game: h.game,
+    number: h.number,
+    turn: h.turn,
+    bb: h.bb,
+    sb: h.sb,
+    bet: h.bet,
+    step: h.step,
+    pot: pot(h),
+    dealer: h.dealer,
+    small: h.small,
+    big: h.big,
+    index,
+    limits: limits(h),
+    players: h.players.map((p, i) => ({
+      index: i,
+      fold: p.fold,
+      stack: p.stack,
+      put: p.put,
+      paid: p.paid,
+      last: p.last,
+    })),
+  }
+}
+
+export const BOT_LEVELS = ['easy', 'medium', 'hard']
+// A bot without a stored level plays at the default, so older tables keep working.
+export function botLevel(v) {
+  return BOT_LEVELS.includes(v) ? v : 'medium'
+}
+// sims 0 means the bot reads only the category of its made hand, which is the
+// cheap, exploitable style of the easy tier. Higher tiers simulate more runouts.
+const BOT_TUNING = {
+  easy: { sims: 0, open: 0.3, call: 0.2, raise: 0.16, bluff: 0.02, odds: 0.14, position: 0, draw: 0.15, aggr: 0.6 },
+  medium: { sims: 36, open: 0.42, call: 0.28, raise: 0.42, bluff: 0.07, odds: 0.05, position: 0.08, draw: 0.55, aggr: 1 },
+  hard: { sims: 72, open: 0.5, call: 0.32, raise: 0.62, bluff: 0.15, odds: 0, position: 0.12, draw: 0.85, aggr: 1.4 },
+}
+// A rough equity for each made-hand category, used by the easy tier. The values
+// assume the hand is already made, so a set or better always continues.
+const CATEGORY_EQ = [0.16, 0.32, 0.48, 0.66, 0.72, 0.78, 0.86, 0.94, 0.98]
+const RANK_VALUE = { A: 14, K: 13, Q: 12, J: 11 }
+const rankValue = (c) => RANK_VALUE[c[0]] || Number(c.slice(0, -1))
+const categoryOf = (high) => Math.floor(high / 15 ** 5)
+
+// Chen-formula preflop strength, normalised to 0..1. A well-known public heuristic.
+function chenScore(cards) {
+  const [a, b] = cards
+  const hi = Math.max(rankValue(a), rankValue(b))
+  const lo = Math.min(rankValue(a), rankValue(b))
+  let s = hi === 14 ? 10 : hi === 13 ? 8 : hi === 12 ? 7 : hi === 11 ? 6 : hi / 2
+  if (rankValue(a) === rankValue(b)) s = Math.max(5, s * 2)
+  if (a.at(-1) === b.at(-1)) s += 2
+  const gap = hi - lo - 1
+  s -= gap === 0 ? 0 : gap === 1 ? 1 : gap === 2 ? 2 : gap === 3 ? 4 : 5
+  if (gap <= 1 && hi < 12) s += 1
+  return Math.max(0, Math.min(20, Math.ceil(s))) / 20
+}
+// Omaha has four hole cards, so take the best two-card Chen score and reward suits.
+function preflopScore(hole) {
+  if (hole.length === 2) return chenScore(hole)
+  let best = 0
+  for (let i = 0; i < hole.length; i++)
+    for (let j = i + 1; j < hole.length; j++) best = Math.max(best, chenScore([hole[i], hole[j]]))
+  const suits = new Set(hole.map((c) => c.at(-1)))
+  return Math.min(1, best + (suits.size === 1 ? 0.06 : 0))
+}
+// Flush and open-ended straight draws from the bot's own cards plus the board.
+function drawOuts(hole, board) {
+  const cards = [...hole, ...board]
+  const suits = new Map()
+  for (const c of cards) suits.set(c.at(-1), (suits.get(c.at(-1)) || 0) + 1)
+  const flushDraw = [...suits.values()].some((n) => n === 4)
+  const ranks = new Set(cards.map(rankValue))
+  if (ranks.has(14)) ranks.add(1)
+  let openEnded = false
+  for (const r of ranks) {
+    let run = 0
+    for (let k = 0; k < 5; k++) if (ranks.has(r + k)) run++
+    if (run >= 4) openEnded = true
+  }
+  return { flushDraw, openEnded, draw: flushDraw || openEnded }
+}
+function botEquity(v, trials, rand) {
+  const hole = v.hole,
+    board = v.board,
+    holeCount = hole.length
+  const known = new Set([...hole, ...board, ...v.second])
+  const pool = deck.filter((c) => !known.has(c))
+  const opponents = Math.max(1, v.players.filter((p) => p.index !== v.index && !p.fold).length)
+  const need = 5 - board.length
+  let total = 0
+  for (let t = 0; t < trials; t++) {
+    const draw = pool.slice()
+    const take = need + opponents * holeCount
+    for (let i = 0; i < take; i++) {
+      const j = i + rand(draw.length - i)
+      ;[draw[i], draw[j]] = [draw[j], draw[i]]
+    }
+    const runout = board.concat(draw.slice(0, need))
+    const mine = evaluate(hole, runout)
+    let hiBest = mine.high,
+      hiCount = 1,
+      hiAlive = true
+    let loBest = mine.low,
+      loCount = 1,
+      loAlive = true
+    for (let o = 0; o < opponents; o++) {
+      const other = evaluate(draw.slice(need + o * holeCount, need + (o + 1) * holeCount), runout)
+      if (other.high > hiBest) {
+        hiBest = other.high
+        hiCount = 1
+        hiAlive = false
+      } else if (other.high === hiBest) hiCount++
+      if (v.game === 'hilo') {
+        if (other.low > loBest) {
+          loBest = other.low
+          loCount = 1
+          loAlive = false
+        } else if (other.low === loBest) loCount++
+      }
+    }
+    const highShare = hiAlive ? 1 / hiCount : 0
+    if (v.game !== 'hilo') total += highShare
+    else if (!loBest) total += highShare
+    else total += 0.5 * highShare + 0.5 * (loAlive ? 1 / loCount : 0)
+  }
+  return total / trials
+}
+function equityOf(v, level, tuning, rand) {
+  const opponents = Math.max(1, v.players.filter((p) => p.index !== v.index && !p.fold).length)
+  if (!tuning.sims) {
+    const { high } = evaluate(v.hole, v.board)
+    // A made hand keeps most of its value against one caller; weak holdings fall
+    // off faster as more opponents stay in. Cheap, but never folds a monster.
+    const base = CATEGORY_EQ[categoryOf(high)] ?? 0.3
+    const penalty = base >= 0.62 ? 0.03 : 0.07
+    return Math.max(0.04, base * (1 - penalty * (opponents - 1)))
+  }
+  return botEquity(v, tuning.sims, rand)
+}
+// Postflop action order, so the bot knows how many players still act behind it.
+function actionOrder(v) {
+  const n = v.players.length
+  const start = v.stage === 0 ? (v.big + 1) % n : (v.dealer + 1) % n
+  const order = []
+  for (let j = 0; j < n; j++) {
+    const i = (start + j) % n
+    if (!v.players[i].fold && v.players[i].stack) order.push(i)
+  }
+  return order
+}
+function betSize(v, l, frac) {
+  const pot = v.pot + l.call
+  const raw = v.bet + Math.max(v.bb, Math.round((pot * frac) / v.bb) * v.bb)
+  return Math.max(l.min, Math.min(l.max, raw))
+}
+export function botAction(h, seat, rand = randomInt) {
+  const index = h.players.findIndex((p) => p.id === seat?.id)
+  if (index < 0) return { type: 'call', number: h.number, turn: h.turn }
+  const v = botView(h, index),
+    l = v.limits,
+    tuning = BOT_TUNING[botLevel(seat?.level)]
+  const action = (type, amount) => ({ type, amount, number: v.number, turn: v.turn })
+  const check = () => action('call')
+  if (!l) return check()
+  const owed = l.call
+  const order = actionOrder(v)
+  const behind = order.slice(order.indexOf(v.index) + 1).length
+  const late = behind === 0
+  if (v.stage === 0) {
+    const strength = preflopScore(v.hole)
+    // Position loosens the requirement for the tiers that track it at all.
+    const loosen = tuning.position * (late ? 1 : behind === 1 ? 0.5 : 0)
+    const open = Math.max(0.1, tuning.open - loosen)
+    const call = Math.max(0.05, tuning.call - loosen)
+    const allInCall = owed >= v.players[v.index].stack
+    if (!owed) return strength >= open && l.raise && rand(100) < tuning.raise * 100
+      ? action('raise', betSize(v, l, 0.6))
+      : check()
+    if (strength >= open + 0.12 && l.raise) {
+      if (rand(100) < tuning.raise * 100) return action('raise', betSize(v, l, 0.7))
+      return check()
+    }
+    if (strength >= call && !(allInCall && strength < open)) return check()
+    // Easy calls too much with weak hands; the tighter tiers fold.
+    if (botLevel(seat?.level) === 'easy' && rand(100) < 22) return check()
+    return action('fold')
+  }
+  const equity = equityOf(v, botLevel(seat?.level), tuning, rand)
+  const potOdds = owed > 0 ? owed / (v.pot + owed) : 0
+  const draw = drawOuts(v.hole, v.board).draw
+  const strong = equity > 0.62,
+    decent = equity > 0.45
+  const bluffScale = 1 / Math.max(1, order.length - 1)
+  if (!owed) {
+    if (strong && l.raise && rand(100) < tuning.raise * 100) return action('raise', betSize(v, l, 0.7))
+    if (decent && l.raise && rand(100) < tuning.raise * 55) return action('raise', betSize(v, l, 0.5))
+    if (draw && l.raise && rand(100) < tuning.draw * 55) return action('raise', betSize(v, l, 0.55))
+    // A bluff needs real aggression behind it and cannot be a pure air float.
+    if (equity < 0.35 && l.raise && rand(100) < tuning.bluff * 100 * bluffScale)
+      return action('raise', betSize(v, l, 0.5))
+    return check()
+  }
+  // Facing a bet: the price to continue sets the bar. A monster raises instead.
+  const needed = potOdds + tuning.odds
+  if (strong && l.raise && rand(100) < tuning.aggr * 45) return action('raise', betSize(v, l, 0.75))
+  if (equity >= needed) return check()
+  // Draws get implied odds at the tiers that play them.
+  if (draw && equity + 0.1 >= needed && rand(100) < tuning.draw * 100) return check()
+  return action('fold')
 }
 // Projection is the only way a hand leaves the server. Never expose deck order.
 export function disclose(h, id, number, show) {

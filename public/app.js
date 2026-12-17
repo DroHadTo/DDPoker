@@ -55,6 +55,9 @@ const cards = (a, best) => {
     .join('')}</div>`
 }
 const mark = () => sprite(30, 1891, 65, 58, 'mark', 'Doginal Dogs')
+const botName = (p) => 'Bot ' + (p.pos + 1)
+const botLabel = (level) => ({ easy: 'Easy', medium: 'Medium', hard: 'Hard' })[level] || 'Medium'
+const botLevelOf = (p) => (p.level === 'easy' || p.level === 'hard' ? p.level : 'medium')
 const avatar = (p) =>
   p.bot
     ? `<span class="avatar bot">${icon('Dices')}</span>`
@@ -774,9 +777,10 @@ function seats() {
     return `<div data-chair="${p?.id || ''}" class="seat ${open ? 'up' : ''} ${active ? 'acting' : ''} ${win ? 'won' : ''} ${isMe ? 'self' : ''}" style="${pos((i + n - at) % n, n)}">
     ${
       p
-        ? `<button class="player" ${target ? 'data-do="' + target + '"' : 'disabled'} aria-label="${esc(p.name)}, ${fmt(stack)} chips left${a ? ', bet ' + fmt(a.put) + ', committed ' + fmt(a.paid) : ''}${rank ? ', ' + esc(rank) : ''}${open ? ', tap to enlarge cards' : ''}">
+        ? `<button class="player" ${target ? 'data-do="' + target + '"' : 'disabled'} aria-label="${esc(botName(p))}${p.bot ? ' ' + botLabel(p.level) + ' bot' : ''}, ${fmt(stack)} chips left${a ? ', bet ' + fmt(a.put) + ', committed ' + fmt(a.paid) : ''}${rank ? ', ' + esc(rank) : ''}${open ? ', tap to enlarge cards' : ''}">
     ${open ? cards(a.cards, a.hand?.[0]?.cards) : avatar(p)}${blind ? '<em>' + blind + '</em>' : ''}
-    <strong>${esc(p.name)}</strong><b class="balance">${fmt(stack)}</b></button>
+    <strong>${esc(botName(p))}</strong><b class="balance">${fmt(stack)}</b></button>
+    ${p.bot ? '<small class="botTag ' + esc(botLevelOf(p)) + '">' + botLabel(botLevelOf(p)) + '</small>' : ''}
     ${a && !a.fold && !isMe && !h.done && !open ? cards(a.cards) : ''}
     ${a && h.runoutAt && !a.fold ? '<small class="chance" data-odds="' + a.id + '">…</small>' : '<small class="betTag" title="' + esc(a ? 'In pot · ' + fmt(a.paid) : status) + '">' + esc(badge || status) + '</small>'}
     ${rank ? '<small class="rankTag">' + esc(rank) + '</small>' : ''}`
@@ -1306,12 +1310,36 @@ function manage() {
    .join('')}
  ${staff ? `<div class="buttons">${!r.champion && (!r.event || r.started) ? btn('pause', r.paused ? 'Resume' : 'Pause after hand', r.paused ? 'Play' : 'Pause', 'outline') : ''}${!r.cfg.tourney && !playing ? btn('configure', 'Rules', 'Settings', 'outline') : ''}${host && !playing && (!r.event || !r.started || r.champion) ? btn('close', 'End table', '', 'danger') : ''}</div>` : ''}
  ${me && (!r.event || !r.started) ? `<div class="buttons">${!r.cfg.tourney ? btn('away', me.away ? 'Return' : 'Sit out', '', 'outline') : ''}${btn('leave', me.exit ? 'Stay seated' : playing ? 'Leave after hand' : 'Leave seat', '', 'outline')}</div>` : ''}
- ${r.seats.map((p) => `<div class="friend">${avatar(p)}<strong>${esc(p.name)}</strong>${host && p.id !== u.id && (!r.event || !r.started) ? btn('editSeat:' + p.id, 'Manage', '', 'flat') : ''}</div>`).join('')}`,
+ ${r.seats.map((p) => `<div class="friend">${avatar(p)}<strong>${esc(botName(p))}</strong>${p.bot ? '<small class="botTag ' + esc(botLevelOf(p)) + '">' + botLabel(botLevelOf(p)) + '</small>' : ''}${host && p.id !== u.id && (!r.event || !r.started) ? btn('editSeat:' + p.id, 'Manage', '', 'flat') : ''}</div>`).join('')}`,
     'manage',
   )
 }
-function chatFeed() {
-  const feed = $('#chatFeed')
+// A seat panel for hosts: bot difficulty before the first hand, plus removal.
+function editSeatPanel(id) {
+  const p = r.seats.find((s) => s.id === id)
+  if (!p) return toast('Seat unavailable.')
+  const levels =
+    p.bot && !r.started
+      ? `<div class="botPicks tight">${['easy', 'medium', 'hard']
+          .map(
+            (lv) =>
+              btn(
+                'botLevel:' + p.id + '|' + lv,
+                botLabel(lv),
+                '',
+                botLevelOf(p) === lv ? 'green' : 'outline',
+                'Set ' + botLabel(lv) + ' difficulty',
+              ),
+          )
+          .join('')}</div><small>A bot keeps its difficulty for the whole session.</small>`
+      : ''
+  popup(
+    esc(botName(p)) + (p.bot ? ' · ' + botLabel(botLevelOf(p)) : ''),
+    `${levels}<div class="buttons">${!p.bot ? (r.event ? btn('role:' + p.id, 'Host roles', '', 'outline') : btn('transfer:' + p.id, 'Make host', '', 'outline')) : ''}${btn('kick:' + p.id, 'Remove', '', 'danger')}</div>`,
+    'editSeat',
+  )
+}
+function chatFeed() {  const feed = $('#chatFeed')
   if (!feed) return
   const atBottom = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 40
   feed.innerHTML =
@@ -1756,7 +1784,8 @@ async function click(action) {
       auto: true,
       rabbit: true,
     })
-    for (let i = 0; i < 3; i++) await api('bot', { code: room.code })
+    for (let i = 0; i < 3; i++)
+      await api('bot', { code: room.code, level: ['easy', 'medium', 'hard'][i] })
     await api('deal', { code: room.code })
     return openRoom(room.code)
   }
@@ -1909,13 +1938,31 @@ async function click(action) {
     if (r.seats.some((s) => s.id === u.id)) return toast('You already have a seat.')
     return popup('Take a seat', joinForm(Number(x)))
   }
-  if (k === 'editSeat') {
-    const p = r.seats.find((xp) => xp.id === x)
+  if (k === 'bot') {
+    const free = r.seats.length < (r.cfg.field || r.cfg.size)
+    if (!free) return toast('The table is full.')
+    const pick = (level, label, detail) =>
+      `<button type="button" class="botPick" data-do="botPick:${level}"><strong>${label}</strong><small>${detail}</small></button>`
     return popup(
-      esc(p.name),
-      `<div class="buttons">${!p.bot ? (r.event ? btn('role:' + x, 'Host roles', '', 'outline') : btn('transfer:' + x, 'Make host', '', 'outline')) : ''}${btn('kick:' + x, 'Remove', '', 'danger')}</div>`,
+      'Add a practice bot',
+      `<p>Choose how the bot plays. Every tier sees only its own cards and the public table.</p>
+ <div class="botPicks">${pick('easy', 'Easy', 'Loose and passive. Calls too much, rarely bluffs.')}${pick('medium', 'Medium', 'Balanced ranges, position aware, some bluffs.')}${pick('hard', 'Hard', 'Tight-aggressive, pot-odds aware, plays draws and bluffs.')}</div>`,
+      'bot',
     )
   }
+  if (k === 'botPick') {
+    modal.close()
+    await send('bot', { level: x })
+    return toast(botLabel(x) + ' bot seated')
+  }
+  if (k === 'botLevel') {
+    const [id, level] = String(x).split('|')
+    const p = r.seats.find((s) => s.id === id)
+    if (!p || !['easy', 'medium', 'hard'].includes(level)) return toast('Difficulty unavailable.')
+    await send('botLevel', { id, level })
+    return editSeatPanel(id)
+  }
+  if (k === 'editSeat') return editSeatPanel(x)
   if (k === 'configure') {
     levels = r.cfg.schedule ? r.cfg.schedule.map((l) => ({ ...l })) : null
     return simple(
