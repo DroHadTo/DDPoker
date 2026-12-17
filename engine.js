@@ -15,7 +15,11 @@ export function check(ok, msg) {
   if (!ok) throw Object.assign(new Error(msg), { expected: true })
 }
 export const RESULT_MS = 15000
-export const STREET_MS = 3000
+export const SHOWDOWN_MS = 20000
+export const STREET_MS = 5000
+export const MIN_HOLD = 5000
+export const LEVEL_LIMIT = 40
+export const AWAY_MS = 45000
 const total = (arr) => arr.reduce((a, b) => a + b, 0)
 const rank = (card) => ({ A: 14, K: 13, Q: 12, J: 11 })[card[0]] || Number(card.slice(0, -1))
 const pack = (a) => a.reduce((v, r) => 15 * v + r, 0)
@@ -72,14 +76,68 @@ export function evaluate(cards, board) {
     cards.length === 2
       ? combos([...cards, ...board], 5)
       : combos(cards, 2).flatMap((a) => combos(board, 3).map((b) => a.concat(b)))
-  let best = { high: 0 },
-    low = 0
+  let best = { high: 0, low: 0, name: '', cards: [] },
+    low = 0,
+    lowCards = []
   for (const s of sets) {
     const r = score5(s)
-    if (r.high > best.high) best = r
-    low = Math.max(low, r.low)
+    if (r.high > best.high) best = { ...r, cards: s }
+    if (r.low > low) {
+      low = r.low
+      lowCards = s
+    }
   }
-  return { ...best, low }
+  return { high: best.high, name: best.name, low, cards: best.cards, lowCards }
+}
+const plural = [
+  '',
+  '',
+  'twos',
+  'threes',
+  'fours',
+  'fives',
+  'sixes',
+  'sevens',
+  'eights',
+  'nines',
+  'tens',
+  'jacks',
+  'queens',
+  'kings',
+  'aces',
+]
+const single = [
+  '',
+  '',
+  'Two',
+  'Three',
+  'Four',
+  'Five',
+  'Six',
+  'Seven',
+  'Eight',
+  'Nine',
+  'Ten',
+  'Jack',
+  'Queen',
+  'King',
+  'Ace',
+]
+const short = ['', '', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K', 'A']
+function title(name, rank, other) {
+  return (
+    {
+      Pair: 'Pair of ' + plural[rank],
+      'Two pair': 'Two pair · ' + plural[rank] + ' & ' + plural[other],
+      'Three of a kind': 'Three of a kind · ' + plural[rank],
+      'Four of a kind': 'Four of a kind · ' + plural[rank],
+      'High card': 'High card · ' + short[rank],
+      'Straight flush': rank === 14 ? 'Royal flush' : 'Straight flush · ' + short[rank] + ' high',
+      'Full house': 'Full house · ' + plural[rank] + ' over ' + plural[other],
+      Straight: 'Straight · ' + short[rank] + ' high',
+      Flush: 'Flush · ' + short[rank] + ' high',
+    }[name] || name
+  )
 }
 // Use the same scoring and Omaha card selection as settlement. Never provide
 // another player's assessment before their cards are public.
@@ -88,39 +146,13 @@ export function handName(hole, board, game) {
   const { high, low, name } = evaluate(hole, board)
   const rank = Math.floor(high / 15 ** 4) % 15
   const other = Math.floor(high / 15 ** 3) % 15
-  const labels = ['', '', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K', 'A']
-  const a = labels[rank]
-  const plural = (n) =>
-    [
-      '',
-      '',
-      'twos',
-      'threes',
-      'fours',
-      'fives',
-      'sixes',
-      'sevens',
-      'eights',
-      'nines',
-      'tens',
-      'jacks',
-      'queens',
-      'kings',
-      'aces',
-    ][n]
-  const title =
-    {
-      Pair: 'Pair of ' + plural(rank),
-      'Two pair': 'Two pair · ' + plural(rank) + ' & ' + plural(other),
-      'Three of a kind': 'Three of a kind · ' + plural(rank),
-      'Four of a kind': 'Four of a kind · ' + plural(rank),
-      'High card': 'High card · ' + a,
-      'Straight flush': rank === 14 ? 'Royal flush' : 'Straight flush',
-      'Full house': 'Full house · ' + plural(rank) + ' over ' + plural(other),
-      Straight: 'Straight · ' + a + ' high',
-      Flush: 'Flush · ' + a + ' high',
-    }[name] || name
-  return title + (game === 'hilo' && low ? ' · ' + Math.floor((15 ** 5 - low) / 15 ** 4) + ' low' : '')
+  const lowRank = low ? Math.floor((15 ** 5 - low) / 15 ** 4) : 0
+  const hi = title(name, rank, other)
+  // In Hi/Lo a wheel high hand and its low read the same; name it once.
+  if (game !== 'hilo' || !lowRank) return hi
+  if (lowRank === rank && ['Straight flush', 'Straight'].includes(name))
+    return hi.split(' · ')[0] + ' · ' + short[lowRank] + ' low'
+  return hi + ' · ' + short[lowRank] + ' low'
 }
 export function pot(h) {
   return total(h.players.map((p) => p.paid))
@@ -204,6 +236,79 @@ export function verifyDeal(t) {
   if (!chips(initial) || current !== initial) throw Error('Pot integrity error')
 }
 
+// A level ends when its time or its hand count runs out, whichever comes first.
+// The last level has no bound of its own and repeats until the game ends.
+export function schedule(c) {
+  const list = Array.isArray(c?.schedule) ? c.schedule : []
+  return list.length
+    ? list.map((l) => ({
+        sb: l.sb,
+        bb: l.bb,
+        ante: l.ante || 0,
+        minutes: l.minutes || 0,
+        hands: l.hands || 0,
+      }))
+    : null
+}
+function legacyLevel(r, now) {
+  return r.cfg.tourney
+    ? Math.min(
+        LEVEL_LIMIT - 1,
+        Math.floor(Math.max(0, now - (r.started || now)) / (60000 * Math.max(1, r.cfg.level || 1))),
+      )
+    : 0
+}
+// Blinds only change when a hand is dealt, so the level is advanced at each deal
+// and the clock simply reports the mark it reached.
+const dealt = (r) => r.count || 0
+export function advanceLevel(r, now = Date.now()) {
+  const list = schedule(r.cfg)
+  if (!list) return
+  r.started ||= now
+  const hands = dealt(r)
+  if (!r.level) r.level = { i: 0, at: r.started, hands }
+  const mark = r.level
+  for (let guard = 0; guard < list.length && mark.i < list.length - 1; guard++) {
+    const l = list[mark.i]
+    const overTime = l.minutes > 0 && now - mark.at >= l.minutes * 60000
+    const overHands = l.hands > 0 && hands - mark.hands >= l.hands
+    if (!overTime && !overHands) break
+    r.level = { i: mark.i + 1, at: now, hands }
+  }
+}
+export function levelAt(r, now = Date.now()) {
+  const c = r.cfg,
+    list = schedule(c)
+  if (!list) {
+    const level = legacyLevel(r, now)
+    return { level, sb: c.sb * 2 ** level, bb: c.bb * 2 ** level, ante: c.ante || 0, levels: 0 }
+  }
+  const mark = r.level || { i: 0, at: r.started || now, hands: dealt(r) }
+  const hands = dealt(r)
+  const i = Math.min(mark.i, list.length - 1),
+    l = list[i]
+  const next = list[i + 1]
+  return {
+    level: i,
+    sb: l.sb,
+    bb: l.bb,
+    ante: l.ante,
+    levels: list.length,
+    since: mark.at,
+    hands: l.hands ? Math.max(0, l.hands - (hands - mark.hands)) : 0,
+    left: l.minutes ? Math.max(0, l.minutes * 60000 - (now - mark.at)) : 0,
+    next: next
+      ? {
+          sb: next.sb,
+          bb: next.bb,
+          ante: next.ante,
+          minutes: next.minutes,
+          hands: next.hands,
+        }
+      : null,
+  }
+}
+
 export function start(r, rand = randomInt, now = Date.now()) {
   check(!r.hand || r.hand.done, 'A hand is already running.')
   const players = r.seats
@@ -227,9 +332,8 @@ export function start(r, rand = randomInt, now = Date.now()) {
   check(n >= 2, 'At least two players with chips must be seated.')
   check(!r.closed, 'This table is closed.')
   r.started ||= now
-  const level = c.tourney ? Math.min(15, Math.floor((now - r.started) / (60000 * c.level))) : 0
-  const sb = c.sb * 2 ** level,
-    bb = c.bb * 2 ** level
+  advanceLevel(r, now)
+  const { level, sb, bb, ante } = levelAt(r, now)
   const next = players.findIndex((p) => p.pos > r.button)
   let d = r.button == null ? rand(n) : Math.max(0, next)
   if (n === 2 && players[1 - d].pos === r.prevBig) d = 1 - d
@@ -250,6 +354,7 @@ export function start(r, rand = randomInt, now = Date.now()) {
     big: b,
     bb,
     sb,
+    ante,
     level,
     bet: bb,
     step: bb,
@@ -261,11 +366,12 @@ export function start(r, rand = randomInt, now = Date.now()) {
     start: now,
   })
   r.nextAt = 0
-  for (const p of players) {
-    if (c.ante) move(p, c.ante)
-    p.put = 0
-  }
-  if (c.ante) note(h, `Ante · ${c.ante} each`)
+  if (ante)
+    for (const p of players) {
+      move(p, ante)
+      p.put = 0
+    }
+  if (ante) note(h, `Ante · ${ante} each`)
   for (let i = 0; i < (c.game === 'nlh' ? 2 : 4); i++)
     for (let j = 1; j <= n; j++) players[(d + j) % n].cards.push(h.deck.pop())
   r.dealHash = dealHash(h)
@@ -527,20 +633,48 @@ function finish(r, now) {
   h.showdown = live.length > 1
   // All live hands at an all-in showdown. Otherwise the final aggressor
   // (first live seat after the button on a checked river) and each pot winner table.
+  // The host can opt in to tabling every showdown hand instead.
   const first = h.riverAggressor || order.find((p) => !p.fold)?.id
   for (const p of players) {
     if (p.fold) p.disclosure = 'mucked'
     else if (
       h.showdown &&
-      (allIn || p.id === first || h.results.some((w) => w.id === p.id && !w.refund))
+      (allIn || r.cfg.reveal || p.id === first || h.results.some((w) => w.id === p.id && !w.refund))
     )
       p.disclosure = 'required'
     else p.disclosure = 'hidden'
   }
-  h.showUntil = now + RESULT_MS
+  const hold = Math.max(
+    MIN_HOLD / 1000,
+    Math.min(120, r.cfg.hold || (h.showdown ? SHOWDOWN_MS : RESULT_MS) / 1000),
+  )
+  h.showUntil = now + hold * 1000
   h.deadline = 0
   h.end = now
   h.street = h.showdown ? 'Showdown' : 'Result'
+  // Keep a compact recap on the table so the hand stays reviewable after the next deal.
+  // Cards stay in server state; recapView() decides what each viewer may see.
+  const recap = (h.recap = {
+    number: h.number,
+    game: h.game,
+    street: h.street,
+    showdown: h.showdown,
+    board: [...h.board],
+    second: [...h.second],
+    pot: pot(h),
+    end: now,
+    players: players.map((p) => ({
+      id: p.id,
+      name: p.name,
+      cards: [...p.cards],
+      public: !p.fold && ['required', 'shown'].includes(p.disclosure),
+      fold: p.fold,
+      delta: p.stack - p.initial,
+    })),
+    results: h.results.map((w) => ({ ...w })),
+    events: h.events.slice(-80).map((e) => ({ text: e.text, pot: e.pot })),
+  })
+  r.recap = recap
   for (const p of players) {
     const seat = r.seats.find((s) => s.id === p.id)
     seat.stack = p.stack
@@ -565,6 +699,13 @@ export function disclose(h, id, number, show) {
   )
   p.disclosure = show ? 'shown' : 'mucked'
   note(h, p.name + (show ? ' showed their hand' : ' mucked'))
+  // A late reveal also updates the recap the table keeps after the next deal.
+  const recap = h.recap
+  const row = recap?.number === h.number && recap.players.find((x) => x.id === id)
+  if (row) {
+    row.cards = [...p.cards]
+    row.public = show
+  }
 }
 
 function currentHand(h, id) {
@@ -573,24 +714,53 @@ function currentHand(h, id) {
   if (!p) return
   return [h.board, ...(h.second.length ? [h.second] : [])].map((b) => handName(p.cards, b, h.game))
 }
-export function view(h, id) {
+// Label a revealed hand with its rank and the exact best five, so a showdown
+// explains itself without exposing anything the table cannot already see.
+export function strength(cards, board, game) {
+  const { high, low, name, cards: best, lowCards } = evaluate(cards, board)
+  const lowRank = low ? Math.floor((15 ** 5 - low) / 15 ** 4) : 0
+  return {
+    name: handName(cards, board, game),
+    cards: best,
+    rank: Math.floor(high / 15 ** 5),
+    low: lowRank ? { cards: lowCards, name: short[lowRank] + ' low' } : null,
+  }
+}
+export function view(h, id, recap) {
   if (!h) return null
-  const { deck, botAt, players, ...pub } = h
+  // A recap stored on the hand must never ride along in the raw spread.
+  const { deck, botAt, players, recap: _stored, ...pub } = h
+  const open = (p) =>
+    p.id === id ||
+    (h.runoutAt && !p.fold) ||
+    (h.done &&
+      !p.fold &&
+      (p.disclosure === 'required' || p.disclosure === 'shown' || (!p.disclosure && h.showdown)))
   return {
     ...pub,
     pot: pot(h),
     made: currentHand(h, id),
     limits: limits(h),
-    players: players.map(({ cards, ...p }) => ({
+    players: players.map(({ cards, ...p }) => {
+      const shown = open(p)
+      const hand =
+        h.done && shown && h.showdown
+          ? [h.board, ...(h.second.length ? [h.second] : [])].map((b) => strength(cards, b, h.game))
+          : undefined
+      return { ...p, cards: shown ? cards : cards.map(() => null), hand }
+    }),
+    recap: recap && recap.number !== h.number ? recapView(recap, id) : undefined,
+  }
+}
+// The last-hand recap follows the same disclosure rules as a replay. A viewer
+// only receives cards that were tabled, shown, or their own.
+export function recapView(recap, id) {
+  if (!recap) return null
+  return {
+    ...recap,
+    players: recap.players.map((p) => ({
       ...p,
-      cards:
-        p.id === id ||
-        (h.runoutAt && !p.fold) ||
-        (h.done &&
-          !p.fold &&
-          (p.disclosure === 'required' || p.disclosure === 'shown' || (!p.disclosure && h.showdown)))
-          ? cards
-          : cards.map(() => null),
+      cards: p.public || p.id === id ? p.cards : p.cards.map(() => null),
     })),
   }
 }

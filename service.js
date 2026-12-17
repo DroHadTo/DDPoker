@@ -12,6 +12,12 @@ import {
   botAction,
   view,
   limits,
+  levelAt,
+  schedule,
+  LEVEL_LIMIT,
+  SHOWDOWN_MS,
+  RESULT_MS,
+  MIN_HOLD,
 } from './engine.js'
 import {
   capacity,
@@ -102,6 +108,8 @@ export function buildService(db, pass, signal, secure = false, moderatorId = '')
     for (const r of Object.values(data.rooms)) {
       if (r.tables) r.seats = r.tables.flatMap((t) => t.seats)
       if (r.cfg.tourney) r.hostSince ||= Date.now()
+      // A custom schedule needs a level mark. Adopt one from the hands already dealt.
+      if (r.cfg.schedule && !r.level) r.level = { i: 0, at: r.started || Date.now(), hands: 0 }
       if (!r.closed) {
         r.watchKey ||= 'W' + randomBytes(12).toString('hex').toUpperCase()
         r.cfg.paced = true
@@ -217,6 +225,34 @@ export function buildService(db, pass, signal, secure = false, moderatorId = '')
     u.alerts.length = Math.min(30, u.alerts.length)
   }
   const roles = hosting(db, () => state.users, notify)
+  // A host may send a full custom blind schedule. Every level needs a legal
+  // small/big blind pair and either a time or a hand count that ends it.
+  function blindSchedule(v, base) {
+    if (v === undefined) return undefined
+    check(Array.isArray(v) && v.length >= 1 && v.length <= LEVEL_LIMIT, 'Add 1 to ' + LEVEL_LIMIT + ' blind levels.')
+    return v.map((l, i) => {
+      const label = 'Level ' + (i + 1) + ': '
+      check(l && typeof l === 'object' && !Array.isArray(l), label + 'check the blinds.')
+      for (const [key, max, min] of [
+        ['sb', 100000000, 0],
+        ['bb', 100000000, 1],
+        ['ante', 100000000, 0],
+        ['minutes', 600, 0],
+        ['hands', 1000, 0],
+      ])
+        check(valid(l[key] ?? 0, min, max), label + 'check ' + key + '.')
+      const sb = l.sb ?? 0,
+        bb = l.bb,
+        ante = l.ante ?? 0,
+        minutes = l.minutes ?? 0,
+        hands = l.hands ?? 0
+      check(bb >= sb && bb >= 1, label + 'the big blind must be at least the small blind.')
+      check(ante < bb * 1000, label + 'check the ante.')
+      const last = i === v.length - 1
+      check(last || minutes > 0 || hands > 0, label + 'set a level duration in minutes or hands.')
+      return { sb, bb, ante, minutes, hands }
+    })
+  }
   function cfg(a) {
     const c = { name: text(a.name, 30, 1), game: a.game }
     check(['nlh', 'plo', 'hilo'].includes(a.game), 'Select a game.')
@@ -229,13 +265,20 @@ export function buildService(db, pass, signal, secure = false, moderatorId = '')
       ['bank', 300, 0],
       ['ante', 100000, 0],
       ['bomb', 100, 0],
-      ['level', 120, 1],
       ['min', 10000000, 0],
       ['max', 10000000, 0],
     ]) {
       check(valid(a[key], min, max), 'Check ' + key + ' in table settings.')
       c[key] = a[key]
     }
+    // Legacy single-timer level length. A custom schedule supersedes it.
+    c.level = a.level === undefined ? 10 : a.level
+    check(valid(c.level, 1, 120), 'Choose 1 to 120 minutes per level.')
+    c.hold = a.hold === undefined ? 0 : a.hold
+    check(
+      c.hold === 0 || valid(c.hold, MIN_HOLD / 1000, 120),
+      'Choose a showdown hold between 5 and 120 seconds.',
+    )
     check(
       c.sb < c.bb && c.stack >= c.bb && c.ante < c.stack,
       'The small blind must be below the big blind. Check the stack and ante.',
@@ -251,10 +294,24 @@ export function buildService(db, pass, signal, secure = false, moderatorId = '')
       'rabbit',
       'bounty',
       'twice',
+      'reveal',
     ])
       c[k] = !!a[k]
     check(!c.twice || (!c.tourney && !c.double), 'Run it twice requires a single-board ring game.')
     check(!c.bounty || (c.game === 'nlh' && !c.tourney), 'The 7-2 bounty requires a Hold’em ring game.')
+    const list = blindSchedule(a.schedule, c)
+    if (list) {
+      c.schedule = list
+      // The first level seeds the table so a missing schedule never changes the stakes.
+      c.sb = list[0].sb
+      c.bb = list[0].bb
+      c.ante = list[0].ante
+      c.level = list[0].minutes || c.level
+      check(
+        c.sb < c.bb && c.stack >= c.bb && c.ante < c.stack,
+        'The first level must start below the starting stack.',
+      )
+    } else delete c.schedule
     if (c.tourney) {
       c.field = a.field ?? c.size
       check(
@@ -355,8 +412,21 @@ export function buildService(db, pass, signal, secure = false, moderatorId = '')
     return t.hand?.done && t.hand.showUntil > Date.now()
   }
   function clockView(r) {
-    if (!r.cfg.tourney || !r.started || r.champion) return {}
-    return { levelStart: r.started, frozenAt: r.paused ? r.pauseAt : 0 }
+    if (r.champion) return {}
+    // A ring game without a blind schedule has no level clock to show.
+    if (!r.cfg.tourney && !r.cfg.schedule) return {}
+    const at = r.paused && r.pauseAt ? r.pauseAt : Date.now()
+    const l = levelAt(r, at)
+    return { levelStart: r.started || 0, frozenAt: r.paused ? r.pauseAt : 0, blinds: { ...l } }
+  }
+  // The host sets the next deal's schedule; a live level mark restarts when it changes.
+  function setSchedule(r, list) {
+    r.cfg.schedule = list
+    if (!list) return delete r.level
+    r.cfg.sb = list[0].sb
+    r.cfg.bb = list[0].bb
+    r.cfg.ante = list[0].ante
+    r.level = { i: 0, at: Date.now(), hands: r.count || 0 }
   }
   // Lobby broadcasts are read-only. Never reuse the invitation, member projection,
   // messages, private profile data, seat IDs or raw action history in this feed.
@@ -515,7 +585,7 @@ export function buildService(db, pass, signal, secure = false, moderatorId = '')
       ...base,
       hosting: roles.view(r, id),
       waitUntil: waitingForShow(t) ? t.hand.showUntil : undefined,
-      hand: view(t.hand, id),
+      hand: view(t.hand, id, t.recap),
       event: r.cfg.tourney ? eventView(r, id) : undefined,
       chat: (t.chat || []).filter((m) => !u.blocked.includes(m.from)),
       ledger: Object.values(r.ledger).map(({ id, name, input, out }) => ({ id, name, input, out })),
@@ -1190,9 +1260,25 @@ export function buildService(db, pass, signal, secure = false, moderatorId = '')
     } else if (op === 'configure') {
       admin()
       check(!live(r) && !c.tourney, 'Change rules between hands.')
-      r.cfg = cfg({ ...c, sb: a.sb, bb: a.bb, clock: a.clock, auto: a.auto, approval: a.approval })
+      const had = !!c.schedule
+      r.cfg = cfg({
+        ...c,
+        sb: a.sb,
+        bb: a.bb,
+        clock: a.clock,
+        auto: a.auto,
+        approval: a.approval,
+        hold: a.hold,
+        reveal: a.reveal,
+        schedule: a.schedule,
+      })
+      if (had !== !!r.cfg.schedule || r.cfg.schedule) setSchedule(r, r.cfg.schedule)
       if (!r.cfg.auto) r.nextAt = 0
-      r.chat.push({ from: id, name: 'Host', msg: 'Updated rules · Blinds ' + a.sb + '/' + a.bb })
+      r.chat.push({
+        from: id,
+        name: 'Host',
+        msg: 'Updated rules · Blinds ' + r.cfg.sb + '/' + r.cfg.bb,
+      })
       r.chat = r.chat.slice(-100)
     } else if (op === 'rabbit') {
       check(me && c.rabbit && t.hand?.done && !t.hand.showdown, 'Unavailable.')

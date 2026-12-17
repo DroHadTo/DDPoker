@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { fixture, setup } from './support.js'
-import { dealHash, deck } from '../engine.js'
+import { dealHash, deck, STREET_MS, RESULT_MS, SHOWDOWN_MS } from '../engine.js'
 import { GRACE } from '../hosting.js'
 
 const options = { ...setup, tourney: true, size: 3, field: 14, clock: 300, bank: 0 }
@@ -106,11 +106,12 @@ test('Knocked-out host can spectate, pause and transfer after a merge without se
     actor.send('act', { code, turn: h.turn, number: h.number, type: 'call' })
   }
   for (let i = 0; i < 3; i++) {
-    advance(3001)
+    advance(STREET_MS + 1)
     tick()
   }
   assert.equal(read(host).event.merge, true)
-  advance(15001)
+  // The round break waits for the longest result window of any table.
+  advance(SHOWDOWN_MS + 5001)
   tick()
   const out = read(host)
   assert.ok(out.event.eliminated && out.hosting.staff)
