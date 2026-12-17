@@ -760,13 +760,15 @@ function seats() {
       a && !h.done
         ? a.fold
           ? 'Fold'
-          : a.put
-            ? 'Bet ' + fmt(a.put)
-            : a.stack === 0
-              ? 'All in'
-              : a.paid
-                ? 'In ' + fmt(a.paid)
-                : a.last || ''
+          : a.last && !['SB', 'BB', 'Straddle'].includes(a.last)
+            ? a.last
+            : a.put
+              ? 'Bet ' + fmt(a.put)
+              : a.stack === 0
+                ? 'All in'
+                : a.paid
+                  ? 'In ' + fmt(a.paid)
+                  : ''
         : ''
     const rank = a?.hand?.[0]?.name
     const target = open ? 'exposed:' + a.id : r.watching ? '' : p?.bot ? 'manage' : 'player:' + p?.id
@@ -1224,9 +1226,9 @@ function table() {
         ? 'L' + (lv.level + 1)
         : ''
     : ''
-  const details = `<small>${r.hosting?.takeoverAt ? 'Host away · ' : ''}${r.event?.tables ? 'T' + r.event.table + ' · ' : ''}${game(c.game)}${r.paused ? ' · Paused' : ''}</small>${r.levelStart ? '<span id="blindClock"></span>' : ''}`
+  const details = `<small>${r.hosting?.takeoverAt ? 'Host away · ' : ''}${r.event?.tables ? 'T' + r.event.table + ' · ' : ''}${game(c.game)}${r.paused ? ' · Paused' : ''}</small>${r.blinds ? '<span id="blindClock"></span>' : ''}`
   app.innerHTML = `<main class="game ${chatOpen ? 'chatting' : ''}"><div class="roomhead">${btn('go:Lobby', '', 'ArrowLeft', 'flat', 'Lobby')}<div><h2>${esc(c.name)}</h2>${details}</div>
- <div class="blindsNow" aria-live="polite">${levelText ? `<b class="levelTag">${levelText}</b>` : ''}<span class="blindTag">${fmt(h?.sb || lv?.sb || c.sb)} / ${fmt(h?.bb || lv?.bb || c.bb)}</span>${(h?.ante || lv?.ante) ? `<span class="anteTag">Ante ${fmt(h?.ante || lv?.ante)}</span>` : ''}</div>
+ <div class="blindsNow" aria-live="polite">${levelText ? `<b class="levelTag">${levelText}</b>` : ''}<span class="blindTag">${fmt(h?.sb || lv?.sb || c.sb)} / ${fmt(h?.bb || lv?.bb || c.bb)}</span>${(h?.ante || lv?.ante) ? `<span class="anteTag">Ante ${fmt(h?.ante || lv?.ante)}</span>` : ''}${(c.schedule || c.tourney) && r.hasAccess ? btn('blinds', '', 'Timer', 'flat', 'Blind schedule') : ''}</div>
  <div class="tools">${r.watching ? '<span class="onAir">● Live</span>' + (r.event?.tables > 1 ? btn('tables', 'T' + r.event.table, 'Table2', 'outline', 'Choose table') : '') : r.hasAccess ? (c.tourney ? btn('standings', '', 'Trophy', 'flat', 'Standings') : btn('call', '', 'Phone', 'flat', 'Voice and video') + btn('invite', '', 'UserPlus', 'flat', 'Invite friends')) + btn('chat', '', 'MessagesSquare', chatOpen ? 'flat on' : 'flat', chatOpen ? 'Close chat' : 'Table chat') + btn('log', '', 'History', 'flat', 'Log and ledger') + btn('manage', r.pending.length ? String(r.pending.length) : '', 'Settings', 'outline', 'Table options') : ''}</div></div>
  ${
    !r.watching && r.hasAccess && r.event && !r.started
@@ -1266,7 +1268,12 @@ function table() {
 }
 function rules() {
   const c = r.cfg
-  return `<small>${[c.tourney ? 'Freezeout · ' + c.level + ' min levels' : 'Ring game', c.double && 'Double board', c.twice && 'Run it twice vote', c.bounty && '7-2 bounty', 'Live spectators · table usernames and revealed cards', c.ante && 'Ante ' + c.ante, c.straddle && 'Straddle', c.bomb && 'Bomb pot every ' + c.bomb, c.rabbit && 'Rabbit hunting'].filter(Boolean).join(' · ')}</small>`
+  const levels = c.schedule
+    ? 'Blind schedule · ' + c.schedule.length + ' levels'
+    : c.tourney
+      ? 'Freezeout · ' + c.level + ' min levels'
+      : 'Ring game'
+  return `<small>${[levels, c.schedule && c.schedule[0] && c.schedule[0].ante ? 'Ante ' + c.schedule[0].ante : c.ante && 'Ante ' + c.ante, c.double && 'Double board', c.twice && 'Run it twice vote', c.bounty && '7-2 bounty', c.reveal && 'All showdowns tabled', 'Live spectators · table usernames and revealed cards', c.straddle && 'Straddle', c.bomb && 'Bomb pot every ' + c.bomb, c.rabbit && 'Rabbit hunting'].filter(Boolean).join(' · ')}</small>`
 }
 function joinForm(preferred) {
   const c = r.cfg
@@ -1932,6 +1939,24 @@ async function click(action) {
   }
   if (k === 'handlog') {
     popup('Hand log', handLog(r.hand, r.hand?.recap), 'handlog')
+    return
+  }
+  if (k === 'blinds') {
+    const c = r.cfg,
+      b = r.blinds,
+      list = c.schedule || []
+    popup(
+      'Blind schedule',
+      list.length
+        ? `<table class="blindTable"><tr><th>#</th><th>SB</th><th>BB</th><th>Ante</th><th>Ends</th></tr>${list
+            .map(
+              (l, i) =>
+                `<tr class="${b && i === b.level ? 'now' : ''}"><td>${i + 1}</td><td>${fmt(l.sb)}</td><td>${fmt(l.bb)}</td><td>${l.ante ? fmt(l.ante) : '–'}</td><td>${l.minutes ? l.minutes + ' min' : ''}${l.minutes && l.hands ? ' or ' : ''}${l.hands ? l.hands + ' hands' : ''}${!l.minutes && !l.hands ? 'Final' : ''}</td></tr>`,
+            )
+            .join('')}</table>${b ? '<p>Now · level ' + (b.level + 1) + ' with ' + fmt(b.sb) + '/' + fmt(b.bb) + ' blinds.</p>' : ''}`
+        : `<p>${c.tourney ? 'Blinds double every ' + c.level + ' minutes.' : 'Fixed blinds for this ring game.'}</p>`,
+      'blinds',
+    )
     return
   }
   if (k === 'log') return ledger()

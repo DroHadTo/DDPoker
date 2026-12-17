@@ -3693,9 +3693,9 @@ dialog[data-key='manage'] {
   }
   .chatDock {
     width: 100%;
-    height: clamp(112px, 23dvh, 176px);
-    min-height: 112px;
-    max-height: 176px;
+    height: clamp(104px, 20dvh, 168px);
+    min-height: 104px;
+    max-height: 168px;
     border-left: 0;
     border-top: 1px solid var(--line);
     order: 2;
@@ -3717,11 +3717,21 @@ dialog[data-key='manage'] {
     flex: 1;
     min-height: 0;
   }
-  /* While chatting, keep the table large: shrink the betting tray, not the felt. */
+  /* While chatting, keep the table large: shrink the tray and payout bar, not the felt. */
   .game.chatting .tray {
     min-height: 0;
     padding: 4px;
     gap: 3px;
+  }
+  .game.chatting .payouts {
+    padding: 1px 8px;
+  }
+  .game.chatting .payouts .award {
+    min-height: 34px;
+    font-size: 15px;
+  }
+  .game.chatting .payouts .award small {
+    font-size: 12px;
   }
   .game.chatting .tray .pocket .card {
     width: clamp(38px, 11vw, 52px) !important;
@@ -3858,4 +3868,45 @@ dialog[data-key='manage'] {
     overflow: visible;
     text-overflow: clip;
   }
+}
+
+/* Level indicator on narrow phones: stack the next level under the current one. */
+@media (max-width: 720px) {
+  .game .roomhead > div:nth-child(2) {
+    min-width: 0;
+  }
+  .game .roomhead #blindClock {
+    display: block;
+    font-size: 11px;
+    line-height: 1.25;
+    margin: 1px 0 0;
+    white-space: normal;
+    color: var(--mint);
+  }
+  .game .roomhead:has(#blindClock) {
+    align-items: center;
+    row-gap: 2px;
+    flex-wrap: wrap;
+  }
+  .game .roomhead:has(#blindClock) .tools {
+    margin-left: auto;
+  }
+}
+
+/* Blind schedule table in the dialog */
+.blindTable {
+  font-variant-numeric: tabular-nums;
+}
+.blindTable th {
+  color: var(--gold);
+  font-weight: 650;
+}
+.blindTable tr.now td {
+  background: #0c3529;
+  color: #a8ffe5;
+  font-weight: 700;
+}
+.blindTable td,
+.blindTable th {
+  padding: 7px 4px;
 }
