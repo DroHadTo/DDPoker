@@ -715,7 +715,7 @@ function currentHand(h, id) {
 }
 // Label a revealed hand with its rank and the exact best five, so a showdown
 // explains itself without exposing anything the table cannot already see.
-export function strength(cards, board, game) {
+function strength(cards, board, game) {
   const { high, low, name, cards: best, lowCards } = evaluate(cards, board)
   const lowRank = low ? Math.floor((15 ** 5 - low) / 15 ** 4) : 0
   return {

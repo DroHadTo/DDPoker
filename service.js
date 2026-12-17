@@ -13,10 +13,7 @@ import {
   view,
   limits,
   levelAt,
-  schedule,
   LEVEL_LIMIT,
-  SHOWDOWN_MS,
-  RESULT_MS,
   MIN_HOLD,
 } from './engine.js'
 import {
@@ -227,7 +224,7 @@ export function buildService(db, pass, signal, secure = false, moderatorId = '')
   const roles = hosting(db, () => state.users, notify)
   // A host may send a full custom blind schedule. Every level needs a legal
   // small/big blind pair and either a time or a hand count that ends it.
-  function blindSchedule(v, base) {
+  function blindSchedule(v) {
     if (v === undefined) return undefined
     check(Array.isArray(v) && v.length >= 1 && v.length <= LEVEL_LIMIT, 'Add 1 to ' + LEVEL_LIMIT + ' blind levels.')
     return v.map((l, i) => {
@@ -299,7 +296,7 @@ export function buildService(db, pass, signal, secure = false, moderatorId = '')
       c[k] = !!a[k]
     check(!c.twice || (!c.tourney && !c.double), 'Run it twice requires a single-board ring game.')
     check(!c.bounty || (c.game === 'nlh' && !c.tourney), 'The 7-2 bounty requires a Hold’em ring game.')
-    const list = blindSchedule(a.schedule, c)
+    const list = blindSchedule(a.schedule)
     if (list) {
       c.schedule = list
       // The first level seeds the table so a missing schedule never changes the stakes.
