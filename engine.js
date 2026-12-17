@@ -15,7 +15,10 @@ export function check(ok, msg) {
   if (!ok) throw Object.assign(new Error(msg), { expected: true })
 }
 export const RESULT_MS = 15000
-export const STREET_MS = 3000
+export const SHOWDOWN_MS = 20000
+export const STREET_MS = 5000
+export const MIN_HOLD = 5000
+export const LEVEL_LIMIT = 40
 const total = (arr) => arr.reduce((a, b) => a + b, 0)
 const rank = (card) => ({ A: 14, K: 13, Q: 12, J: 11 })[card[0]] || Number(card.slice(0, -1))
 const pack = (a) => a.reduce((v, r) => 15 * v + r, 0)
@@ -72,14 +75,68 @@ export function evaluate(cards, board) {
     cards.length === 2
       ? combos([...cards, ...board], 5)
       : combos(cards, 2).flatMap((a) => combos(board, 3).map((b) => a.concat(b)))
-  let best = { high: 0 },
-    low = 0
+  let best = { high: 0, low: 0, name: '', cards: [] },
+    low = 0,
+    lowCards = []
   for (const s of sets) {
     const r = score5(s)
-    if (r.high > best.high) best = r
-    low = Math.max(low, r.low)
+    if (r.high > best.high) best = { ...r, cards: s }
+    if (r.low > low) {
+      low = r.low
+      lowCards = s
+    }
   }
-  return { ...best, low }
+  return { high: best.high, name: best.name, low, cards: best.cards, lowCards }
+}
+const plural = [
+  '',
+  '',
+  'twos',
+  'threes',
+  'fours',
+  'fives',
+  'sixes',
+  'sevens',
+  'eights',
+  'nines',
+  'tens',
+  'jacks',
+  'queens',
+  'kings',
+  'aces',
+]
+const single = [
+  '',
+  '',
+  'Two',
+  'Three',
+  'Four',
+  'Five',
+  'Six',
+  'Seven',
+  'Eight',
+  'Nine',
+  'Ten',
+  'Jack',
+  'Queen',
+  'King',
+  'Ace',
+]
+const short = ['', '', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K', 'A']
+function title(name, rank, other) {
+  return (
+    {
+      Pair: 'Pair of ' + plural[rank],
+      'Two pair': 'Two pair · ' + plural[rank] + ' & ' + plural[other],
+      'Three of a kind': 'Three of a kind · ' + plural[rank],
+      'Four of a kind': 'Four of a kind · ' + plural[rank],
+      'High card': 'High card · ' + short[rank],
+      'Straight flush': rank === 14 ? 'Royal flush' : 'Straight flush · ' + short[rank] + ' high',
+      'Full house': 'Full house · ' + plural[rank] + ' over ' + plural[other],
+      Straight: 'Straight · ' + short[rank] + ' high',
+      Flush: 'Flush · ' + short[rank] + ' high',
+    }[name] || name
+  )
 }
 // Use the same scoring and Omaha card selection as settlement. Never provide
 // another player's assessment before their cards are public.
@@ -88,39 +145,13 @@ export function handName(hole, board, game) {
   const { high, low, name } = evaluate(hole, board)
   const rank = Math.floor(high / 15 ** 4) % 15
   const other = Math.floor(high / 15 ** 3) % 15
-  const labels = ['', '', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K', 'A']
-  const a = labels[rank]
-  const plural = (n) =>
-    [
-      '',
-      '',
-      'twos',
-      'threes',
-      'fours',
-      'fives',
-      'sixes',
-      'sevens',
-      'eights',
-      'nines',
-      'tens',
-      'jacks',
-      'queens',
-      'kings',
-      'aces',
-    ][n]
-  const title =
-    {
-      Pair: 'Pair of ' + plural(rank),
-      'Two pair': 'Two pair · ' + plural(rank) + ' & ' + plural(other),
-      'Three of a kind': 'Three of a kind · ' + plural(rank),
-      'Four of a kind': 'Four of a kind · ' + plural(rank),
-      'High card': 'High card · ' + a,
-      'Straight flush': rank === 14 ? 'Royal flush' : 'Straight flush',
-      'Full house': 'Full house · ' + plural(rank) + ' over ' + plural(other),
-      Straight: 'Straight · ' + a + ' high',
-      Flush: 'Flush · ' + a + ' high',
-    }[name] || name
-  return title + (game === 'hilo' && low ? ' · ' + Math.floor((15 ** 5 - low) / 15 ** 4) + ' low' : '')
+  const lowRank = low ? Math.floor((15 ** 5 - low) / 15 ** 4) : 0
+  const hi = title(name, rank, other)
+  // In Hi/Lo a wheel high hand and its low read the same; name it once.
+  if (game !== 'hilo' || !lowRank) return hi
+  if (lowRank === rank && ['Straight flush', 'Straight'].includes(name))
+    return hi.split(' · ')[0] + ' · ' + short[lowRank] + ' low'
+  return hi + ' · ' + short[lowRank] + ' low'
 }
 export function pot(h) {
   return total(h.players.map((p) => p.paid))
@@ -204,6 +235,79 @@ export function verifyDeal(t) {
   if (!chips(initial) || current !== initial) throw Error('Pot integrity error')
 }
 
+// A level ends when its time or its hand count runs out, whichever comes first.
+// The last level has no bound of its own and repeats until the game ends.
+export function schedule(c) {
+  const list = Array.isArray(c?.schedule) ? c.schedule : []
+  return list.length
+    ? list.map((l) => ({
+        sb: l.sb,
+        bb: l.bb,
+        ante: l.ante || 0,
+        minutes: l.minutes || 0,
+        hands: l.hands || 0,
+      }))
+    : null
+}
+function legacyLevel(r, now) {
+  return r.cfg.tourney
+    ? Math.min(
+        LEVEL_LIMIT - 1,
+        Math.floor(Math.max(0, now - (r.started || now)) / (60000 * Math.max(1, r.cfg.level || 1))),
+      )
+    : 0
+}
+// Blinds only change when a hand is dealt, so the level is advanced at each deal
+// and the clock simply reports the mark it reached.
+const dealt = (r) => r.count || 0
+export function advanceLevel(r, now = Date.now()) {
+  const list = schedule(r.cfg)
+  if (!list) return
+  r.started ||= now
+  const hands = dealt(r)
+  if (!r.level) r.level = { i: 0, at: r.started, hands }
+  const mark = r.level
+  for (let guard = 0; guard < list.length && mark.i < list.length - 1; guard++) {
+    const l = list[mark.i]
+    const overTime = l.minutes > 0 && now - mark.at >= l.minutes * 60000
+    const overHands = l.hands > 0 && hands - mark.hands >= l.hands
+    if (!overTime && !overHands) break
+    r.level = { i: mark.i + 1, at: now, hands }
+  }
+}
+export function levelAt(r, now = Date.now()) {
+  const c = r.cfg,
+    list = schedule(c)
+  if (!list) {
+    const level = legacyLevel(r, now)
+    return { level, sb: c.sb * 2 ** level, bb: c.bb * 2 ** level, ante: c.ante || 0, levels: 0 }
+  }
+  const mark = r.level || { i: 0, at: r.started || now, hands: dealt(r) }
+  const hands = dealt(r)
+  const i = Math.min(mark.i, list.length - 1),
+    l = list[i]
+  const next = list[i + 1]
+  return {
+    level: i,
+    sb: l.sb,
+    bb: l.bb,
+    ante: l.ante,
+    levels: list.length,
+    since: mark.at,
+    hands: l.hands ? Math.max(0, l.hands - (hands - mark.hands)) : 0,
+    left: l.minutes ? Math.max(0, l.minutes * 60000 - (now - mark.at)) : 0,
+    next: next
+      ? {
+          sb: next.sb,
+          bb: next.bb,
+          ante: next.ante,
+          minutes: next.minutes,
+          hands: next.hands,
+        }
+      : null,
+  }
+}
+
 export function start(r, rand = randomInt, now = Date.now()) {
   check(!r.hand || r.hand.done, 'A hand is already running.')
   const players = r.seats
@@ -227,9 +331,8 @@ export function start(r, rand = randomInt, now = Date.now()) {
   check(n >= 2, 'At least two players with chips must be seated.')
   check(!r.closed, 'This table is closed.')
   r.started ||= now
-  const level = c.tourney ? Math.min(15, Math.floor((now - r.started) / (60000 * c.level))) : 0
-  const sb = c.sb * 2 ** level,
-    bb = c.bb * 2 ** level
+  advanceLevel(r, now)
+  const { level, sb, bb, ante } = levelAt(r, now)
   const next = players.findIndex((p) => p.pos > r.button)
   let d = r.button == null ? rand(n) : Math.max(0, next)
   if (n === 2 && players[1 - d].pos === r.prevBig) d = 1 - d
@@ -250,6 +353,7 @@ export function start(r, rand = randomInt, now = Date.now()) {
     big: b,
     bb,
     sb,
+    ante,
     level,
     bet: bb,
     step: bb,
@@ -261,11 +365,12 @@ export function start(r, rand = randomInt, now = Date.now()) {
     start: now,
   })
   r.nextAt = 0
-  for (const p of players) {
-    if (c.ante) move(p, c.ante)
-    p.put = 0
-  }
-  if (c.ante) note(h, `Ante · ${c.ante} each`)
+  if (ante)
+    for (const p of players) {
+      move(p, ante)
+      p.put = 0
+    }
+  if (ante) note(h, `Ante · ${ante} each`)
   for (let i = 0; i < (c.game === 'nlh' ? 2 : 4); i++)
     for (let j = 1; j <= n; j++) players[(d + j) % n].cards.push(h.deck.pop())
   r.dealHash = dealHash(h)
@@ -527,20 +632,48 @@ function finish(r, now) {
   h.showdown = live.length > 1
   // All live hands at an all-in showdown. Otherwise the final aggressor
   // (first live seat after the button on a checked river) and each pot winner table.
+  // The host can opt in to tabling every showdown hand instead.
   const first = h.riverAggressor || order.find((p) => !p.fold)?.id
   for (const p of players) {
     if (p.fold) p.disclosure = 'mucked'
     else if (
       h.showdown &&
-      (allIn || p.id === first || h.results.some((w) => w.id === p.id && !w.refund))
+      (allIn || r.cfg.reveal || p.id === first || h.results.some((w) => w.id === p.id && !w.refund))
     )
       p.disclosure = 'required'
     else p.disclosure = 'hidden'
   }
-  h.showUntil = now + RESULT_MS
+  const hold = Math.max(
+    MIN_HOLD / 1000,
+    Math.min(120, r.cfg.hold || (h.showdown ? SHOWDOWN_MS : RESULT_MS) / 1000),
+  )
+  h.showUntil = now + hold * 1000
   h.deadline = 0
   h.end = now
   h.street = h.showdown ? 'Showdown' : 'Result'
+  // Keep a compact recap on the table so the hand stays reviewable after the next deal.
+  // Cards stay in server state; recapView() decides what each viewer may see.
+  const recap = (h.recap = {
+    number: h.number,
+    game: h.game,
+    street: h.street,
+    showdown: h.showdown,
+    board: [...h.board],
+    second: [...h.second],
+    pot: pot(h),
+    end: now,
+    players: players.map((p) => ({
+      id: p.id,
+      name: p.name,
+      cards: [...p.cards],
+      public: !p.fold && ['required', 'shown'].includes(p.disclosure),
+      fold: p.fold,
+      delta: p.stack - p.initial,
+    })),
+    results: h.results.map((w) => ({ ...w })),
+    events: h.events.slice(-80).map((e) => ({ text: e.text, pot: e.pot })),
+  })
+  r.recap = recap
   for (const p of players) {
     const seat = r.seats.find((s) => s.id === p.id)
     seat.stack = p.stack
@@ -550,11 +683,226 @@ function finish(r, now) {
     r.champion = r.seats.find((p) => p.stack > 0).name
   if (r.cfg.auto && !r.champion && !r.paused) r.nextAt = h.showUntil
 }
-export function botAction(h) {
-  const l = limits(h),
-    v = randomInt(100)
-  const type = l.call && v < 16 ? 'fold' : l.raise && v > 87 && h.bet <= h.bb * 4 ? 'raise' : 'call'
-  return { type, number: h.number, turn: h.turn, amount: l.min }
+// Bots read a restricted view: their own hole cards plus public table state.
+// Opponent hole cards and the undealt deck are never part of this projection.
+export function botView(h, index) {
+  const me = h.players[index]
+  return {
+    hole: me.cards,
+    board: h.board,
+    second: h.second,
+    stage: h.stage,
+    game: h.game,
+    number: h.number,
+    turn: h.turn,
+    bb: h.bb,
+    sb: h.sb,
+    bet: h.bet,
+    step: h.step,
+    pot: pot(h),
+    dealer: h.dealer,
+    small: h.small,
+    big: h.big,
+    index,
+    limits: limits(h),
+    players: h.players.map((p, i) => ({
+      index: i,
+      fold: p.fold,
+      stack: p.stack,
+      put: p.put,
+      paid: p.paid,
+      last: p.last,
+    })),
+  }
+}
+
+export const BOT_LEVELS = ['easy', 'medium', 'hard']
+// A bot without a stored level plays at the default, so older tables keep working.
+export function botLevel(v) {
+  return BOT_LEVELS.includes(v) ? v : 'medium'
+}
+// sims 0 means the bot reads only the category of its made hand, which is the
+// cheap, exploitable style of the easy tier. Higher tiers simulate more runouts.
+const BOT_TUNING = {
+  easy: { sims: 0, open: 0.3, call: 0.2, raise: 0.16, bluff: 0.02, odds: 0.14, position: 0, draw: 0.15, aggr: 0.6 },
+  medium: { sims: 36, open: 0.42, call: 0.28, raise: 0.42, bluff: 0.07, odds: 0.05, position: 0.08, draw: 0.55, aggr: 1 },
+  hard: { sims: 72, open: 0.5, call: 0.32, raise: 0.62, bluff: 0.15, odds: 0, position: 0.12, draw: 0.85, aggr: 1.4 },
+}
+// A rough equity for each made-hand category, used by the easy tier. The values
+// assume the hand is already made, so a set or better always continues.
+const CATEGORY_EQ = [0.16, 0.32, 0.48, 0.66, 0.72, 0.78, 0.86, 0.94, 0.98]
+const RANK_VALUE = { A: 14, K: 13, Q: 12, J: 11 }
+const rankValue = (c) => RANK_VALUE[c[0]] || Number(c.slice(0, -1))
+const categoryOf = (high) => Math.floor(high / 15 ** 5)
+
+// Chen-formula preflop strength, normalised to 0..1. A well-known public heuristic.
+function chenScore(cards) {
+  const [a, b] = cards
+  const hi = Math.max(rankValue(a), rankValue(b))
+  const lo = Math.min(rankValue(a), rankValue(b))
+  let s = hi === 14 ? 10 : hi === 13 ? 8 : hi === 12 ? 7 : hi === 11 ? 6 : hi / 2
+  if (rankValue(a) === rankValue(b)) s = Math.max(5, s * 2)
+  if (a.at(-1) === b.at(-1)) s += 2
+  const gap = hi - lo - 1
+  s -= gap === 0 ? 0 : gap === 1 ? 1 : gap === 2 ? 2 : gap === 3 ? 4 : 5
+  if (gap <= 1 && hi < 12) s += 1
+  return Math.max(0, Math.min(20, Math.ceil(s))) / 20
+}
+// Omaha has four hole cards, so take the best two-card Chen score and reward suits.
+function preflopScore(hole) {
+  if (hole.length === 2) return chenScore(hole)
+  let best = 0
+  for (let i = 0; i < hole.length; i++)
+    for (let j = i + 1; j < hole.length; j++) best = Math.max(best, chenScore([hole[i], hole[j]]))
+  const suits = new Set(hole.map((c) => c.at(-1)))
+  return Math.min(1, best + (suits.size === 1 ? 0.06 : 0))
+}
+// Flush and open-ended straight draws from the bot's own cards plus the board.
+function drawOuts(hole, board) {
+  const cards = [...hole, ...board]
+  const suits = new Map()
+  for (const c of cards) suits.set(c.at(-1), (suits.get(c.at(-1)) || 0) + 1)
+  const flushDraw = [...suits.values()].some((n) => n === 4)
+  const ranks = new Set(cards.map(rankValue))
+  if (ranks.has(14)) ranks.add(1)
+  let openEnded = false
+  for (const r of ranks) {
+    let run = 0
+    for (let k = 0; k < 5; k++) if (ranks.has(r + k)) run++
+    if (run >= 4) openEnded = true
+  }
+  return { flushDraw, openEnded, draw: flushDraw || openEnded }
+}
+function botEquity(v, trials, rand) {
+  const hole = v.hole,
+    board = v.board,
+    holeCount = hole.length
+  const known = new Set([...hole, ...board, ...v.second])
+  const pool = deck.filter((c) => !known.has(c))
+  const opponents = Math.max(1, v.players.filter((p) => p.index !== v.index && !p.fold).length)
+  const need = 5 - board.length
+  let total = 0
+  for (let t = 0; t < trials; t++) {
+    const draw = pool.slice()
+    const take = need + opponents * holeCount
+    for (let i = 0; i < take; i++) {
+      const j = i + rand(draw.length - i)
+      ;[draw[i], draw[j]] = [draw[j], draw[i]]
+    }
+    const runout = board.concat(draw.slice(0, need))
+    const mine = evaluate(hole, runout)
+    let hiBest = mine.high,
+      hiCount = 1,
+      hiAlive = true
+    let loBest = mine.low,
+      loCount = 1,
+      loAlive = true
+    for (let o = 0; o < opponents; o++) {
+      const other = evaluate(draw.slice(need + o * holeCount, need + (o + 1) * holeCount), runout)
+      if (other.high > hiBest) {
+        hiBest = other.high
+        hiCount = 1
+        hiAlive = false
+      } else if (other.high === hiBest) hiCount++
+      if (v.game === 'hilo') {
+        if (other.low > loBest) {
+          loBest = other.low
+          loCount = 1
+          loAlive = false
+        } else if (other.low === loBest) loCount++
+      }
+    }
+    const highShare = hiAlive ? 1 / hiCount : 0
+    if (v.game !== 'hilo') total += highShare
+    else if (!loBest) total += highShare
+    else total += 0.5 * highShare + 0.5 * (loAlive ? 1 / loCount : 0)
+  }
+  return total / trials
+}
+function equityOf(v, tuning, rand) {
+  const opponents = Math.max(1, v.players.filter((p) => p.index !== v.index && !p.fold).length)
+  if (!tuning.sims) {
+    const { high } = evaluate(v.hole, v.board)
+    // A made hand keeps most of its value against one caller; weak holdings fall
+    // off faster as more opponents stay in. Cheap, but never folds a monster.
+    const base = CATEGORY_EQ[categoryOf(high)] ?? 0.3
+    const penalty = base >= 0.62 ? 0.03 : 0.07
+    return Math.max(0.04, base * (1 - penalty * (opponents - 1)))
+  }
+  return botEquity(v, tuning.sims, rand)
+}
+// Postflop action order, so the bot knows how many players still act behind it.
+function actionOrder(v) {
+  const n = v.players.length
+  const start = v.stage === 0 ? (v.big + 1) % n : (v.dealer + 1) % n
+  const order = []
+  for (let j = 0; j < n; j++) {
+    const i = (start + j) % n
+    if (!v.players[i].fold && v.players[i].stack) order.push(i)
+  }
+  return order
+}
+function betSize(v, l, frac) {
+  const pot = v.pot + l.call
+  const raw = v.bet + Math.max(v.bb, Math.round((pot * frac) / v.bb) * v.bb)
+  return Math.max(l.min, Math.min(l.max, raw))
+}
+export function botAction(h, seat, rand = randomInt) {
+  const index = h.players.findIndex((p) => p.id === seat?.id)
+  if (index < 0) return { type: 'call', number: h.number, turn: h.turn }
+  const v = botView(h, index),
+    l = v.limits,
+    level = botLevel(seat?.level),
+    tuning = BOT_TUNING[level]
+  const action = (type, amount) => ({ type, amount, number: v.number, turn: v.turn })
+  const check = () => action('call')
+  if (!l) return check()
+  const owed = l.call
+  const order = actionOrder(v)
+  const behind = order.slice(order.indexOf(v.index) + 1).length
+  const late = behind === 0
+  if (v.stage === 0) {
+    const strength = preflopScore(v.hole)
+    // Position loosens the requirement for the tiers that track it at all.
+    const loosen = tuning.position * (late ? 1 : behind === 1 ? 0.5 : 0)
+    const open = Math.max(0.1, tuning.open - loosen)
+    const call = Math.max(0.05, tuning.call - loosen)
+    const allInCall = owed >= v.players[v.index].stack
+    if (!owed)
+      return strength >= open && l.raise && rand(100) < tuning.raise * 100
+        ? action('raise', betSize(v, l, 0.6))
+        : check()
+    if (strength >= open + 0.12 && l.raise) {
+      if (rand(100) < tuning.raise * 100) return action('raise', betSize(v, l, 0.7))
+      return check()
+    }
+    if (strength >= call && !(allInCall && strength < open)) return check()
+    // Easy calls too much with weak hands; the tighter tiers fold.
+    if (level === 'easy' && rand(100) < 22) return check()
+    return action('fold')
+  }
+  const equity = equityOf(v, tuning, rand)
+  const potOdds = owed > 0 ? owed / (v.pot + owed) : 0
+  const draw = drawOuts(v.hole, v.board).draw
+  const strong = equity > 0.62,
+    decent = equity > 0.45
+  const bluffScale = 1 / Math.max(1, order.length - 1)
+  if (!owed) {
+    if (strong && l.raise && rand(100) < tuning.raise * 100) return action('raise', betSize(v, l, 0.7))
+    if (decent && l.raise && rand(100) < tuning.raise * 55) return action('raise', betSize(v, l, 0.5))
+    if (draw && l.raise && rand(100) < tuning.draw * 55) return action('raise', betSize(v, l, 0.55))
+    // A bluff needs real aggression behind it and cannot be a pure air float.
+    if (equity < 0.35 && l.raise && rand(100) < tuning.bluff * 100 * bluffScale)
+      return action('raise', betSize(v, l, 0.5))
+    return check()
+  }
+  // Facing a bet: the price to continue sets the bar. A monster raises instead.
+  const needed = potOdds + tuning.odds
+  if (strong && l.raise && rand(100) < tuning.aggr * 45) return action('raise', betSize(v, l, 0.75))
+  if (equity >= needed) return check()
+  // Draws get implied odds at the tiers that play them.
+  if (draw && equity + 0.1 >= needed && rand(100) < tuning.draw * 100) return check()
+  return action('fold')
 }
 // Projection is the only way a hand leaves the server. Never expose deck order.
 export function disclose(h, id, number, show) {
@@ -565,6 +913,13 @@ export function disclose(h, id, number, show) {
   )
   p.disclosure = show ? 'shown' : 'mucked'
   note(h, p.name + (show ? ' showed their hand' : ' mucked'))
+  // A late reveal also updates the recap the table keeps after the next deal.
+  const recap = h.recap
+  const row = recap?.number === h.number && recap.players.find((x) => x.id === id)
+  if (row) {
+    row.cards = [...p.cards]
+    row.public = show
+  }
 }
 
 function currentHand(h, id) {
@@ -573,24 +928,53 @@ function currentHand(h, id) {
   if (!p) return
   return [h.board, ...(h.second.length ? [h.second] : [])].map((b) => handName(p.cards, b, h.game))
 }
-export function view(h, id) {
+// Label a revealed hand with its rank and the exact best five, so a showdown
+// explains itself without exposing anything the table cannot already see.
+function strength(cards, board, game) {
+  const { high, low, name, cards: best, lowCards } = evaluate(cards, board)
+  const lowRank = low ? Math.floor((15 ** 5 - low) / 15 ** 4) : 0
+  return {
+    name: handName(cards, board, game),
+    cards: best,
+    rank: Math.floor(high / 15 ** 5),
+    low: lowRank ? { cards: lowCards, name: short[lowRank] + ' low' } : null,
+  }
+}
+export function view(h, id, recap) {
   if (!h) return null
-  const { deck, botAt, players, ...pub } = h
+  // A recap stored on the hand must never ride along in the raw spread.
+  const { deck, botAt, players, recap: _stored, ...pub } = h
+  const open = (p) =>
+    p.id === id ||
+    (h.runoutAt && !p.fold) ||
+    (h.done &&
+      !p.fold &&
+      (p.disclosure === 'required' || p.disclosure === 'shown' || (!p.disclosure && h.showdown)))
   return {
     ...pub,
     pot: pot(h),
     made: currentHand(h, id),
     limits: limits(h),
-    players: players.map(({ cards, ...p }) => ({
+    players: players.map(({ cards, ...p }) => {
+      const shown = open(p)
+      const hand =
+        h.done && shown && h.showdown
+          ? [h.board, ...(h.second.length ? [h.second] : [])].map((b) => strength(cards, b, h.game))
+          : undefined
+      return { ...p, cards: shown ? cards : cards.map(() => null), hand }
+    }),
+    recap: recap && recap.number !== h.number ? recapView(recap, id) : undefined,
+  }
+}
+// The last-hand recap follows the same disclosure rules as a replay. A viewer
+// only receives cards that were tabled, shown, or their own.
+export function recapView(recap, id) {
+  if (!recap) return null
+  return {
+    ...recap,
+    players: recap.players.map((p) => ({
       ...p,
-      cards:
-        p.id === id ||
-        (h.runoutAt && !p.fold) ||
-        (h.done &&
-          !p.fold &&
-          (p.disclosure === 'required' || p.disclosure === 'shown' || (!p.disclosure && h.showdown)))
-          ? cards
-          : cards.map(() => null),
+      cards: p.public || p.id === id ? p.cards : p.cards.map(() => null),
     })),
   }
 }

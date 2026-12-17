@@ -41,18 +41,24 @@ const card = (v) =>
         v,
       )
     : sprite(26, 1442, 300, 420, 'card', 'Face down')
-const cards = (a) =>
-  `<div class="cards">${a
+const cards = (a, best) => {
+  const pick = new Set(best || [])
+  return `<div class="cards">${a
     .map((v) => {
       if (!v) return card(v)
       const suit = '♠♥♣♦'['SHCD'.indexOf(v.at(-1))]
       return card(v).replace(
         'class="sprite card"',
-        `class="sprite card face ${'♥♦'.includes(suit) ? 'redSuit' : ''}" data-rank="${esc(v.slice(0, -1))}" data-suit="${suit}"`,
+        `class="sprite card face ${pick.has(v) ? 'best ' : ''}${'♥♦'.includes(suit) ? 'redSuit' : ''}" data-rank="${esc(v.slice(0, -1))}" data-suit="${suit}"`,
       )
     })
     .join('')}</div>`
+}
 const mark = () => sprite(30, 1891, 65, 58, 'mark', 'Doginal Dogs')
+const BOT_TIERS = ['easy', 'medium', 'hard']
+const botName = (p) => 'Bot ' + (p.pos + 1)
+const botLabel = (level) => ({ easy: 'Easy', medium: 'Medium', hard: 'Hard' })[level] || 'Medium'
+const botLevelOf = (p) => (p.level === 'easy' || p.level === 'hard' ? p.level : 'medium')
 const avatar = (p) =>
   p.bot
     ? `<span class="avatar bot">${icon('Dices')}</span>`
@@ -97,7 +103,8 @@ let H = {},
   index = 0,
   showAuth = true
 let sound = localStorage.sound !== 'off',
-  ac
+  ac,
+  chatOpen = false
 document.body.classList.toggle('reduce', localStorage.motion === 'off')
 const route = () =>
   location.hash
@@ -347,6 +354,71 @@ function lobby() {
 function head(title) {
   return `<div class="heading">${btn('go:Lobby', 'Lobby', 'ArrowLeft', 'flat')}<h1>${title}</h1></div>`
 }
+// Blind levels live in a small editable list. A preset only seeds the list; the
+// host can still add, duplicate or delete any level.
+let levels = null
+const PRESETS = {
+  standard: (sb, bb) => [
+    { sb, bb, minutes: 10 },
+    { sb: sb * 2, bb: bb * 2, minutes: 10 },
+    { sb: sb * 4, bb: bb * 4, minutes: 10 },
+    { sb: sb * 8, bb: bb * 8, minutes: 10 },
+    { sb: sb * 16, bb: bb * 16 },
+  ],
+  turbo: (sb, bb) => [
+    { sb, bb, minutes: 5 },
+    { sb: sb * 2, bb: bb * 2, minutes: 5 },
+    { sb: sb * 4, bb: bb * 4, minutes: 5 },
+    { sb: sb * 8, bb: bb * 8, minutes: 5 },
+    { sb: sb * 16, bb: bb * 16 },
+  ],
+  hands: (sb, bb) => [
+    { sb, bb, hands: 10 },
+    { sb: sb * 2, bb: bb * 2, hands: 10 },
+    { sb: sb * 4, bb: bb * 4, hands: 10 },
+    { sb: sb * 8, bb: bb * 8, hands: 10 },
+    { sb: sb * 16, bb: bb * 16 },
+  ],
+}
+function levelRow(l, i, n) {
+  return `<div class="levelRow" data-level="${i}">
+  <b class="levelNo">${i + 1}</b>
+  <label>SB<input type="number" data-field="sb" min="0" max="100000000" step="1" inputmode="numeric" value="${l.sb}"></label>
+  <label>BB<input type="number" data-field="bb" min="1" max="100000000" step="1" inputmode="numeric" value="${l.bb}"></label>
+  <label>Ante<input type="number" data-field="ante" min="0" max="100000000" step="1" inputmode="numeric" value="${l.ante || 0}"></label>
+  <label>Minutes<input type="number" data-field="minutes" min="0" max="600" step="1" inputmode="numeric" value="${l.minutes || 0}"></label>
+  <label>Hands<input type="number" data-field="hands" min="0" max="1000" step="1" inputmode="numeric" value="${l.hands || 0}"></label>
+  <span class="levelTools">${btn('levelCopy:' + i, '', 'Copy', 'flat', 'Duplicate this level')}${i > 0 ? btn('levelUp:' + i, '', 'ArrowLeft', 'flat', 'Move up') : ''}${i < n - 1 ? btn('levelDown:' + i, '', 'ArrowRight', 'flat', 'Move down') : ''}${n > 1 ? btn('levelDel:' + i, '', 'Trash2', 'flat', 'Remove level') : ''}</span>
+  </div>`
+}
+function blindEditor() {
+  if (!levels) levels = PRESETS.standard(5, 10)
+  return `<fieldset class="blinds"><legend>Blind schedule</legend>
+  <div class="blindTop"><small>Each level ends after its minutes or hands, whichever comes first. The final level repeats until the game ends.</small></div>
+  <div id="levels">${levels.map((l, i) => levelRow(l, i, levels.length)).join('')}</div>
+  <div class="buttons levelActions">${btn('levelAdd', 'Add level', 'Plus', 'outline')}${btn('levelPreset:standard', 'Standard', '', 'flat', 'Time levels, doubling blinds')}${btn('levelPreset:turbo', 'Turbo', '', 'flat', 'Faster time levels')}${btn('levelPreset:hands', 'Per hands', '', 'flat', 'End each level after a hand count')}</div>
+  <input type="hidden" name="schedule" value="">
+  <small class="blindNote">Leave both minutes and hands at 0 only on the last level. Every earlier level needs one or both.</small>
+  </fieldset>`
+}
+function syncLevels() {
+  const box = $('#levels')
+  if (!box) return
+  levels = Array.from(box.querySelectorAll('.levelRow'), (row) =>
+    Object.fromEntries(
+      Array.from(row.querySelectorAll('[data-field]'), (el) => [el.dataset.field, +el.value || 0]),
+    ),
+  )
+  const field = box.closest('form')?.querySelector('[name=schedule]')
+  if (field) field.value = JSON.stringify(levels)
+}
+function paintLevels() {
+  const box = $('#levels')
+  if (!box) return
+  box.innerHTML = levels.map((l, i) => levelRow(l, i, levels.length)).join('')
+  const field = box.closest('form')?.querySelector('[name=schedule]')
+  if (field) field.value = JSON.stringify(levels)
+}
 function create(tourney = false) {
   page = 'Create Table'
   frame(`<section class="create"><div>${head(tourney ? 'Tournament' : 'Create Table')}
@@ -363,17 +435,19 @@ function create(tourney = false) {
   <div class="fields"><label>Game<select name="game"><option value="nlh">No-Limit Hold’em</option><option value="plo">Pot-Limit Omaha</option><option value="hilo">Omaha Hi/Lo</option></select></label>
   <fieldset><legend>Seats</legend><div class="step">${btn('size:-1', '', 'Minus', 'flat', 'Fewer seats')}<output id="size">${tourney ? 10 : 6}</output>${btn('size:1', '', 'Plus', 'flat', 'More seats')}</div></fieldset></div>
   <div class="fields trio">${num('sb', 'Small blind', 5, 1, 50000)}${num('bb', 'Big blind', 10, 2, 100000)}${num('stack', 'Starting chips', 1000, 2)}</div>
-  ${tourney ? `<div class="fields">${num('field', 'Max players', 30, 3, 100)}${num('level', 'Minutes per level', 10, 1, 120)}</div><small>Up to 10 seats per table. Players move automatically between rounds.</small>` : ''}
+  ${blindEditor()}
+  ${tourney ? `<div class="fields">${num('field', 'Max players', 30, 3, 100)}</div><small>Up to 10 seats per table. Players move automatically between rounds.</small>` : ''}
   ${toggle('approval', 'Host approval', true)}
   <details><summary>Advanced settings ${icon('ChevronDown')}</summary><div class="options">
   ${input('password', 'Optional table password', '', 'minlength="4" maxlength="50" autocomplete="off"', 'password')}
   <div class="fields">${num('clock', 'Turn seconds · 0 off', 30, 0, 600)}${num('bank', 'Time bank (s)', 30, 0, 300)}</div>
+  <div class="fields">${num('hold', 'Showdown hold seconds · 0 auto', 0, 0, 120)}${tourney ? '' : ''}</div>
   ${tourney ? '' : '<small>Ring games allow one buy-in per account. No top-ups or stack edits.</small>'}
   <div class="fields">${num('min', 'Min buy-in · 0 fixed', 0)}${num('max', 'Max buy-in · 0 fixed', 0)}</div>
   <div class="fields">${num('ante', 'Ante', 0, 0, 100000)}${num('bomb', 'Bomb pot every N hands', 0, 0, 100)}</div>
-  ${toggle('auto', 'Automatic next hand', true)}${toggle('straddle', 'Forced straddle · 3+ seats')}${toggle('double', 'Double board')}${toggle('twice', 'Run it twice · unanimous vote')}${toggle('bounty', '7-2 showdown bounty · 1 BB each')}${toggle('rabbit', 'Rabbit hunting')}${tourney ? '<input type="hidden" name="tourney" value="yes">' : toggle('tourney', 'Tournament freezeout', false)}
-  ${!tourney ? num('field', 'Tournament entries · 2–100', 10, 2, 100) + num('level', 'Minutes per tournament level', 10, 1, 120) : ''}
-  <small>Freezeouts lock entries after the first deal, use equal stacks and timed automatic hands. Blinds double each level. No refills.</small>
+  ${toggle('auto', 'Automatic next hand', true)}${toggle('reveal', 'Show all showdown hands')}${toggle('straddle', 'Forced straddle · 3+ seats')}${toggle('double', 'Double board')}${toggle('twice', 'Run it twice · unanimous vote')}${toggle('bounty', '7-2 showdown bounty · 1 BB each')}${toggle('rabbit', 'Rabbit hunting')}${tourney ? '<input type="hidden" name="tourney" value="yes">' : toggle('tourney', 'Tournament freezeout', false)}
+  ${!tourney ? num('field', 'Tournament entries · 2–100', 10, 2, 100) : ''}
+  <small>Freezeouts lock entries after the first deal, use equal stacks and automatic hands. The last blind level repeats until one player holds every chip. No refills.</small>
   </div></details>
   <div class="submitbar">${submit(tourney ? 'Create tournament' : 'Create Table', 'Plus')}</div></form></div>
   <div class="preview"><div class="square">${floor()}<div id="model"></div></div><h3 id="caption"></h3><p>Invite friends after creating your table.</p></div></section>`)
@@ -502,6 +576,11 @@ function config(form) {
   for (const el of form.elements)
     if (el.type === 'number') a[el.name] = +el.value
     else if (el.type === 'checkbox') a[el.name] = el.checked
+  if (form.id === 'create' || form.id === 'configure') {
+    syncLevels()
+    const list = levels?.map((l) => ({ ...l })) || []
+    if (list.length) a.schedule = list
+  }
   return { ...a, public: a.access === 'public', size: +($('#size')?.value || 6), club: clubKey }
 }
 function profile() {
@@ -684,23 +763,28 @@ function seats() {
       a && !h.done
         ? a.fold
           ? 'Fold'
-          : a.put
-            ? 'Bet ' + fmt(a.put)
-            : a.stack === 0
-              ? 'All in'
-              : a.paid
-                ? 'In ' + fmt(a.paid)
-                : a.last || ''
+          : a.last && !['SB', 'BB', 'Straddle'].includes(a.last)
+            ? a.last
+            : a.put
+              ? 'Bet ' + fmt(a.put)
+              : a.stack === 0
+                ? 'All in'
+                : a.paid
+                  ? 'In ' + fmt(a.paid)
+                  : ''
         : ''
+    const rank = a?.hand?.[0]?.name
     const target = open ? 'exposed:' + a.id : r.watching ? '' : p?.bot ? 'manage' : 'player:' + p?.id
     return `<div data-chair="${p?.id || ''}" class="seat ${open ? 'up' : ''} ${active ? 'acting' : ''} ${win ? 'won' : ''} ${isMe ? 'self' : ''}" style="${pos((i + n - at) % n, n)}">
     ${
       p
-        ? `<button class="player" ${target ? 'data-do="' + target + '"' : 'disabled'} aria-label="${esc(p.name)}, ${fmt(stack)} chips left${a ? ', bet ' + fmt(a.put) + ', committed ' + fmt(a.paid) : ''}${open ? ', tap to enlarge cards' : ''}">
-    ${open ? cards(a.cards) : avatar(p)}${blind ? '<em>' + blind + '</em>' : ''}
-    <strong>${esc(p.name)}</strong><b class="balance">${fmt(stack)}</b></button>
+        ? `<button class="player" ${target ? 'data-do="' + target + '"' : 'disabled'} aria-label="${esc(botName(p))}${p.bot ? ' ' + botLabel(p.level) + ' bot' : ''}, ${fmt(stack)} chips left${a ? ', bet ' + fmt(a.put) + ', committed ' + fmt(a.paid) : ''}${rank ? ', ' + esc(rank) : ''}${open ? ', tap to enlarge cards' : ''}">
+    ${open ? cards(a.cards, a.hand?.[0]?.cards) : avatar(p)}${blind ? '<em>' + blind + '</em>' : ''}
+    <strong>${esc(botName(p))}</strong><b class="balance">${fmt(stack)}</b></button>
+    ${p.bot ? '<small class="botTag ' + esc(botLevelOf(p)) + '">' + botLabel(botLevelOf(p)) + '</small>' : ''}
     ${a && !a.fold && !isMe && !h.done && !open ? cards(a.cards) : ''}
-    ${a && h.runoutAt && !a.fold ? '<small class="chance" data-odds="' + a.id + '">…</small>' : '<small class="betTag" title="' + esc(a ? 'In pot · ' + fmt(a.paid) : status) + '">' + esc(badge || status) + '</small>'}`
+    ${a && h.runoutAt && !a.fold ? '<small class="chance" data-odds="' + a.id + '">…</small>' : '<small class="betTag" title="' + esc(a ? 'In pot · ' + fmt(a.paid) : status) + '">' + esc(badge || status) + '</small>'}
+    ${rank ? '<small class="rankTag">' + esc(rank) + '</small>' : ''}`
         : r.watching
           ? ''
           : btn('select:' + i, 'Seat ' + (i + 1), 'Plus', 'open')
@@ -715,7 +799,7 @@ function awards(h) {
   const rows = new Map()
   for (const w of h.results) {
     if (w.refund) continue
-    const row = rows.get(w.id) || { name: w.name, amount: 0, labels: new Set() }
+    const row = rows.get(w.id) || { id: w.id, name: w.name, amount: 0, labels: new Set() }
     row.amount += w.amount
     row.labels.add(!h.showdown ? 'Won by folds' : w.label.replace(/^(Main|Side) pot( [12])? · /, ''))
     rows.set(w.id, row)
@@ -732,8 +816,27 @@ function board() {
   if (!h)
     return `<div class="waiting"><b>${r.seats.length} / ${r.cfg.size} seated</b><small>${canDeal() ? 'Ready to play' : 'Waiting for players'}</small></div>`
   const contested = h.pot - h.results.reduce((sum, w) => sum + (w.refund ? w.amount : 0), 0)
-  return `<div class="board" data-do="zoom" role="button" tabindex="0" aria-label="Enlarge table cards"><small>${h.street} · #${h.number}</small><strong class="potTotal"><span class="bankChips">${chip(3)}${contested >= h.bb * 2 ? chip(1) : ''}${contested >= h.bb * 5 ? chip(4) : ''}</span> Pot ${fmt(contested)}</strong>${cards(h.board)}${h.second.length ? cards(h.second) : ''}
+  const street = h.done ? (h.showdown ? 'Showdown' : 'Hand over') : h.street
+  // At showdown, mark the board cards that make the winning hand.
+  const winning = new Set()
+  if (h.done && h.showdown) {
+    const rows = awards(h)
+    for (const p of h.players || []) {
+      if (!rows.some((w) => w.id === p.id) || !p.hand?.[0]?.cards) continue
+      for (const c of p.hand[0].cards) if (h.board.includes(c)) winning.add(c)
+    }
+  }
+  return `<div class="board" data-do="zoom" role="button" tabindex="0" aria-label="Enlarge table cards"><small>${street} · #${h.number}</small><strong class="potTotal"><span class="bankChips">${chip(3)}${contested >= h.bb * 2 ? chip(1) : ''}${contested >= h.bb * 5 ? chip(4) : ''}</span> Pot ${fmt(contested)}</strong>${cards(h.board, [...winning])}${h.second.length ? cards(h.second) : ''}
+ ${h.done ? showdownLine(h) : ''}
  </div>`
+}
+// The winning line names the hand and marks its five cards, so a showdown reads
+// without opening a dialog.
+function showdownLine(h) {
+  const rows = awards(h)
+  if (!rows.length) return ''
+  const label = rows.map((w) => w.name + ' ' + fmt(w.amount)).join(' · ')
+  return `<span class="showdownLine">${icon('Trophy', 15)} ${esc(label)}</span>`
 }
 function madeHand(h) {
   if (!h?.made?.length) return ''
@@ -838,7 +941,19 @@ function controls() {
     content += btn('pause', 'Resume', 'Play', 'green')
   if (r.event?.eliminated && host && !r.champion)
     content += btn('hosts', 'Manage hosts', 'UsersRound', 'outline')
-  return `${p && !p.fold && (playing || choices) ? '<button data-do="zoom" aria-label="Enlarge cards and hand rank" class="pocket flat">' + cards(p.cards) + madeHand(h) + '</button>' : ''}<div class="buttons">${content}</div>`
+  // Keep the player's own cards in view at showdown: they are the most useful
+  // reference while reading a result, even after a fold.
+  const mine = p && (playing || h?.done)
+  const label = h?.done
+    ? p.hand?.[0]?.name || (p.fold ? 'Folded' : '')
+    : ''
+  const pocket = mine
+    ? '<button data-do="zoom" aria-label="Enlarge your cards and hand rank" class="pocket flat">' +
+      cards(p.cards, h?.done ? p.hand?.[0]?.cards : undefined) +
+      (label ? '<span class="madeHand"><span>' + esc(label) + '</span></span>' : madeHand(h)) +
+      '</button>'
+    : ''
+  return `${pocket}<div class="buttons">${content}</div>`
 }
 let calculator, calculation, percentages
 function stopEquity() {
@@ -1107,14 +1222,23 @@ function table() {
       : ''
   if (myTurn && myTurn !== lastTurn) ping()
   lastTurn = myTurn
-  const details = `<small>${r.hosting?.takeoverAt ? 'Host away · ' : ''}${r.event?.tables ? 'T' + r.event.table + ' · ' : ''}${game(c.game)} · ${h?.sb || c.sb}/${h?.bb || c.bb} ${c.tourney ? '· Level ' + ((h?.level || 0) + 1) : ''} ${r.paused ? ' · Paused' : ''}</small>${r.levelStart ? '<span id="blindClock"></span>' : ''}`
-  app.innerHTML = `<main class="game"><div class="roomhead">${btn('go:Lobby', '', 'ArrowLeft', 'flat', 'Lobby')}<div><h2>${esc(c.name)}</h2>${details}</div>
- <div class="tools">${r.watching ? '<span class="onAir">● Live</span>' + (r.event?.tables > 1 ? btn('tables', 'T' + r.event.table, 'Table2', 'outline', 'Choose table') : '') : r.hasAccess ? (c.tourney ? btn('standings', '', 'Trophy', 'flat', 'Standings') : btn('call', '', 'Phone', 'flat', 'Voice and video') + btn('invite', '', 'UserPlus', 'flat', 'Invite friends')) + btn('chat', '', 'MessagesSquare', 'flat', 'Table chat') + btn('log', '', 'History', 'flat', 'Log and ledger') + btn('manage', r.pending.length ? String(r.pending.length) : '', 'Settings', 'outline', 'Table options') : ''}</div></div>
+  const lv = r.blinds
+  const levelText = lv
+    ? lv.levels
+      ? 'L' + (lv.level + 1) + '/' + lv.levels
+      : c.tourney
+        ? 'L' + (lv.level + 1)
+        : ''
+    : ''
+  const details = `<small>${r.hosting?.takeoverAt ? 'Host away · ' : ''}${r.event?.tables ? 'T' + r.event.table + ' · ' : ''}${game(c.game)}${r.paused ? ' · Paused' : ''}</small>${r.blinds ? '<span id="blindClock"></span>' : ''}`
+  app.innerHTML = `<main class="game ${chatOpen ? 'chatting' : ''}"><div class="roomhead">${btn('go:Lobby', '', 'ArrowLeft', 'flat', 'Lobby')}<div><h2>${esc(c.name)}</h2>${details}</div>
+ <div class="blindsNow" aria-live="polite">${levelText ? `<b class="levelTag">${levelText}</b>` : ''}<span class="blindTag">${fmt(h?.sb || lv?.sb || c.sb)} / ${fmt(h?.bb || lv?.bb || c.bb)}</span>${(h?.ante || lv?.ante) ? `<span class="anteTag">Ante ${fmt(h?.ante || lv?.ante)}</span>` : ''}${(c.schedule || c.tourney) && r.hasAccess ? btn('blinds', '', 'Timer', 'flat', 'Blind schedule') : ''}</div>
+ <div class="tools">${r.watching ? '<span class="onAir">● Live</span>' + (r.event?.tables > 1 ? btn('tables', 'T' + r.event.table, 'Table2', 'outline', 'Choose table') : '') : r.hasAccess ? (c.tourney ? btn('standings', '', 'Trophy', 'flat', 'Standings') : btn('call', '', 'Phone', 'flat', 'Voice and video') + btn('invite', '', 'UserPlus', 'flat', 'Invite friends')) + btn('chat', '', 'MessagesSquare', chatOpen ? 'flat on' : 'flat', chatOpen ? 'Close chat' : 'Table chat') + btn('log', '', 'History', 'flat', 'Log and ledger') + btn('manage', r.pending.length ? String(r.pending.length) : '', 'Settings', 'outline', 'Table options') : ''}</div></div>
  ${
    !r.watching && r.hasAccess && r.event && !r.started
      ? registration()
      : r.hasAccess
-       ? `<section class="stage" data-size="${r.event?.round ? r.seats.length : c.size}">${floor()}<div class="arena">${felt()}${board()}${seats()}</div></section>
+       ? `<div class="tableWrap"><section class="stage" data-size="${r.event?.round ? r.seats.length : c.size}">${floor()}<div class="arena">${felt()}${board()}${seats()}</div></section>${chatOpen ? chatDock() : ''}</div>
  ${summaryBar(h)}<section class="tray">${controls()}</section>`
        : `<section class="joinback"><div class="panel"><h1>${esc(c.name)}</h1><p>${details}</p>
  <p>Hosted by ${esc(r.owner)} · ${r.seats.length}/${c.field || c.size} entered</p>
@@ -1125,7 +1249,6 @@ function table() {
  }</main>`
   if (modal.open) {
     if (modal.dataset.key === 'raise' && modal.dataset.turn !== myTurn) modal.close()
-    if (modal.dataset.key === 'chat') chatFeed()
     if (modal.dataset.key === 'standings') modal.querySelector('.standings').outerHTML = standings()
     const scroll = modal.scrollTop
     if (modal.dataset.key === 'manage' && !modal.querySelector('input:focus')) manage()
@@ -1141,6 +1264,7 @@ function table() {
     }
     modal.scrollTop = scroll
   }
+  if (chatOpen) chatFeed()
   if (announce) toast(changed.message)
   animateTable(h)
   updateClock()
@@ -1148,7 +1272,12 @@ function table() {
 }
 function rules() {
   const c = r.cfg
-  return `<small>${[c.tourney ? 'Freezeout · ' + c.level + ' min levels' : 'Ring game', c.double && 'Double board', c.twice && 'Run it twice vote', c.bounty && '7-2 bounty', 'Live spectators · table usernames and revealed cards', c.ante && 'Ante ' + c.ante, c.straddle && 'Straddle', c.bomb && 'Bomb pot every ' + c.bomb, c.rabbit && 'Rabbit hunting'].filter(Boolean).join(' · ')}</small>`
+  const levels = c.schedule
+    ? 'Blind schedule · ' + c.schedule.length + ' levels'
+    : c.tourney
+      ? 'Freezeout · ' + c.level + ' min levels'
+      : 'Ring game'
+  return `<small>${[levels, c.schedule && c.schedule[0] && c.schedule[0].ante ? 'Ante ' + c.schedule[0].ante : c.ante && 'Ante ' + c.ante, c.double && 'Double board', c.twice && 'Run it twice vote', c.bounty && '7-2 bounty', c.reveal && 'All showdowns tabled', 'Live spectators · table usernames and revealed cards', c.straddle && 'Straddle', c.bomb && 'Bomb pot every ' + c.bomb, c.rabbit && 'Rabbit hunting'].filter(Boolean).join(' · ')}</small>`
 }
 function joinForm(preferred) {
   const c = r.cfg
@@ -1182,23 +1311,81 @@ function manage() {
    .join('')}
  ${staff ? `<div class="buttons">${!r.champion && (!r.event || r.started) ? btn('pause', r.paused ? 'Resume' : 'Pause after hand', r.paused ? 'Play' : 'Pause', 'outline') : ''}${!r.cfg.tourney && !playing ? btn('configure', 'Rules', 'Settings', 'outline') : ''}${host && !playing && (!r.event || !r.started || r.champion) ? btn('close', 'End table', '', 'danger') : ''}</div>` : ''}
  ${me && (!r.event || !r.started) ? `<div class="buttons">${!r.cfg.tourney ? btn('away', me.away ? 'Return' : 'Sit out', '', 'outline') : ''}${btn('leave', me.exit ? 'Stay seated' : playing ? 'Leave after hand' : 'Leave seat', '', 'outline')}</div>` : ''}
- ${r.seats.map((p) => `<div class="friend">${avatar(p)}<strong>${esc(p.name)}</strong>${host && p.id !== u.id && (!r.event || !r.started) ? btn('editSeat:' + p.id, 'Manage', '', 'flat') : ''}</div>`).join('')}`,
+ ${r.seats.map((p) => `<div class="friend">${avatar(p)}<strong>${esc(botName(p))}</strong>${p.bot ? '<small class="botTag ' + esc(botLevelOf(p)) + '">' + botLabel(botLevelOf(p)) + '</small>' : ''}${host && p.id !== u.id && (!r.event || !r.started) ? btn('editSeat:' + p.id, 'Manage', '', 'flat') : ''}</div>`).join('')}`,
     'manage',
   )
 }
-function chatFeed() {
-  const feed = $('#feed')
+// A seat panel for hosts: bot difficulty before the first hand, plus removal.
+function editSeatPanel(id) {
+  const p = r.seats.find((s) => s.id === id)
+  if (!p) return toast('Seat unavailable.')
+  const levels =
+    p.bot && !r.started
+      ? `<div class="botPicks tight">${BOT_TIERS
+          .map(
+            (lv) =>
+              btn(
+                'botLevel:' + p.id + '|' + lv,
+                botLabel(lv),
+                '',
+                botLevelOf(p) === lv ? 'green' : 'outline',
+                'Set ' + botLabel(lv) + ' difficulty',
+              ),
+          )
+          .join('')}</div><small>A bot keeps its difficulty for the whole session.</small>`
+      : ''
+  popup(
+    esc(botName(p)) + (p.bot ? ' · ' + botLabel(botLevelOf(p)) : ''),
+    `${levels}<div class="buttons">${!p.bot ? (r.event ? btn('role:' + p.id, 'Host roles', '', 'outline') : btn('transfer:' + p.id, 'Make host', '', 'outline')) : ''}${btn('kick:' + p.id, 'Remove', '', 'danger')}</div>`,
+    'editSeat',
+  )
+}
+function chatFeed() {  const feed = $('#chatFeed')
   if (!feed) return
+  const atBottom = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 40
   feed.innerHTML =
-    r.chat.map((m) => `<p><b>${esc(m.name)}</b> ${esc(m.msg)}</p>`).join('') ||
-    empty('Say hello to the table.')
-  feed.scrollTop = feed.scrollHeight
+    r.chat
+      .map(
+        (m) =>
+          `<p class="${m.from === u.id ? 'mine' : ''}"><b>${esc(m.from === u.id ? 'You' : m.name)}</b>${esc(m.msg)}</p>`,
+      )
+      .join('') || empty('Say hello to the table.')
+  if (atBottom) feed.scrollTop = feed.scrollHeight
+}
+// Chat shares the viewport with the table instead of covering it: a docked side
+// column on wide screens and a short lower drawer on phones.
+function chatDock() {
+  return `<aside class="chatDock" aria-label="Table chat"><div class="chatTop"><strong>Table chat</strong>${btn('chat', '', 'X', 'flat', 'Close chat')}</div>
+  <div id="chatFeed" class="feed" aria-live="polite"></div>
+  <form id="chat"><label class="srOnly" for="chatMsg">Message</label><input id="chatMsg" name="msg" required maxlength="250" autocomplete="off" placeholder="Message the table"><button type="submit" class="green" aria-label="Send message">${icon('Send')}</button></form></aside>`
+}
+// A hand log that survives the next deal: the current hand's events plus the
+// stored recap of the previous one, with every revealed hand and payout.
+function handLog(h, recap) {
+  const section = (x, label) => {
+    if (!x) return ''
+    const events = (x.events || []).map((e) => `<div class="line">${esc(e.text)}</div>`).join('')
+    const results = (x.results || [])
+      .map(
+        (w) =>
+          `<div class="line">${esc(w.name)} ${w.refund ? 'returned' : '+' + fmt(w.amount)} · ${esc(w.label)}</div>`,
+      )
+      .join('')
+    const shown = (x.players || [])
+      .filter((p) => p.cards?.some(Boolean) && !p.fold)
+      .map((p) => `<div class="line">${esc(p.name)} · ${cards(p.cards)}</div>`)
+      .join('')
+    return `<section class="handRecap"><h3>${label} #${x.number} · ${esc(x.street || '')}</h3>
+    ${x.board?.length ? '<div class="review">' + cards(x.board) + (x.second?.length ? cards(x.second) : '') + '</div>' : ''}
+    ${results}${shown}${events ? '<details><summary>Action by action</summary>' + events + '</details>' : ''}</section>`
+  }
+  return `${section(recap, 'Last hand')}${section(h?.done ? h : null, 'This hand')}${!h?.done && !recap ? empty('Completed hands will appear here.') : ''}`
 }
 function ledger() {
   const h = r.hand
   popup(
     'Log & ledger',
-    `${h ? '<h3>Hand #' + h.number + '</h3>' + h.events.map((e) => '<div class="line">' + esc(e.text) + '</div>').join('') : ''}
+    `${handLog(h, h?.recap)}
  <h3>Session chips</h3><small>Net includes stacks and committed chips until the hand settles.</small>
  <table><tr><th>Player</th><th>In</th><th>Out</th><th>Stack</th><th>Net</th></tr>
  ${r.ledger
@@ -1222,20 +1409,27 @@ function replayFrame() {
 function updateClock() {
   updateHandoff()
   const clock = $('#blindClock')
-  if (clock && r?.levelStart) {
-    const now = r.frozenAt || Date.now() + skew
-    const step = r.cfg.level * 60000
-    const current = r.hand?.level || 0
-    const next = Math.min(15, Math.max(current + 1, Math.floor((now - r.levelStart) / step)))
-    const left = Math.max(0, Math.ceil((r.levelStart + step * next - now) / 1000))
-    const value = Math.floor(left / 60) + ':' + String(left % 60).padStart(2, '0')
-    const blinds = fmt(r.cfg.sb * 2 ** next) + '/' + fmt(r.cfg.bb * 2 ** next)
-    clock.textContent =
-      current >= 15
-        ? 'Final level'
-        : (r.frozenAt ? 'Paused · ' : '') +
-          (left ? '↑ ' + blinds + ' in ' + value : 'Next hand · ' + blinds)
-    clock.title = 'Next blinds · ' + blinds
+  if (clock && r?.blinds) {
+    const b = r.blinds
+    const next = b.next
+    const time = b.left > 0 ? Math.ceil(b.left / 1000) : 0
+    const label =
+      time > 0
+        ? Math.floor(time / 60) + ':' + String(time % 60).padStart(2, '0')
+        : b.hands > 0
+          ? b.hands + (b.hands === 1 ? ' hand' : ' hands')
+          : ''
+    clock.textContent = next
+      ? (r.frozenAt ? 'Paused · ' : '') +
+        'Next ' +
+        fmt(next.sb) +
+        '/' +
+        fmt(next.bb) +
+        (label ? ' · ' + label : '')
+      : (r.frozenAt ? 'Paused · ' : '') + 'Final level'
+    clock.title = next
+      ? 'Level ' + (b.level + 2) + ' blinds ' + fmt(next.sb) + '/' + fmt(next.bb)
+      : 'Final level'
   }
   const deal = $('.tray [data-do=deal]')
   if (deal && r?.waitUntil) {
@@ -1322,7 +1516,8 @@ async function send(op, a = {}) {
   if (op === 'chat') {
     r = d
     table()
-    $('#chat').reset()
+    $('#chat')?.reset()
+    $('#chatMsg')?.focus()
     return
   }
   modal.close()
@@ -1396,19 +1591,26 @@ function resultPanel(h) {
   const visible = open
     .map(
       (p) =>
-        `<div class="revealRow"><strong>${esc(p.name)}${p.disclosure === 'shown' ? ' · Shown' : ''}</strong>${cards(p.cards)}</div>`,
+        `<div class="revealRow"><div><strong>${esc(p.name)}${p.disclosure === 'shown' ? ' · Shown' : ''}</strong>${p.hand?.[0]?.name ? '<small class="handRank">' + esc(p.hand[0].name) + '</small>' : ''}</div>${cards(p.cards, p.hand?.[0]?.cards)}</div>`,
     )
     .join('')
+  const awards_ = awards(h)
   popup(
     'Hand #' + h.number,
     `<div class="outcome">
- ${h.results.map((w) => `<div class="row"><div><strong>${esc(w.name)}</strong><small>${esc(w.refund ? 'Uncalled chips returned' : h.showdown ? w.label : 'Won by folds')}</small></div><b>${w.refund ? '' : '+'}${fmt(w.amount)}</b></div>`).join('')}
+ ${awards_
+   .map(
+     (w) =>
+       `<div class="row awardRow"><div><strong>${esc(w.name)}</strong><small>${esc([...w.labels].join(' + '))}</small></div><b>${'+' + fmt(w.amount)}</b></div>`,
+   )
+   .join('')}
+ ${h.results.filter((w) => w.refund).map((w) => `<div class="row"><div><strong>${esc(w.name)}</strong><small>Uncalled chips returned</small></div><b>${fmt(w.amount)}</b></div>`).join('')}
  ${h.board.length ? '<h3>Board</h3>' + cards(h.board) : ''}
  ${h.second.length ? '<h3>Second board</h3>' + cards(h.second) : ''}
  ${visible || '<p>No hand was required to show.</p>'}
  ${self && !open.includes(self) ? '<div class="revealRow"><strong>Your cards · Private</strong>' + cards(self.cards) + '</div>' : ''}
  ${self?.disclosure === 'hidden' ? '<p>Showing shares your cards with players and live spectators. The cards also appear in table replays. Muck or do nothing to keep them private.</p><div class="buttons">' + btn('showCards:' + h.number, 'Show cards', 'Eye', 'green') + btn('muckCards:' + h.number, 'Muck', '', 'outline') + '</div>' : ''}
- ${r.watching ? '' : btn('log', 'View ledger', 'History', 'outline wide')}</div>`,
+ ${r.watching ? '' : btn('log', 'Hand log & ledger', 'History', 'outline wide')}</div>`,
     'result',
   )
   modal.dataset.hand = String(h.number)
@@ -1528,9 +1730,43 @@ async function click(action) {
   }
   if (k === 'new' || k === 'tourney') {
     clubKey = x || ''
+    // Start every create screen from the preset, never a previous form's levels.
+    levels = null
     create(k === 'tourney')
     scrollTo(0, 0)
     return
+  }
+  if (k === 'levelAdd') {
+    syncLevels()
+    const last = levels.at(-1) || { sb: 5, bb: 10 }
+    levels.push({ sb: last.sb * 2, bb: last.bb * 2, ante: 0, minutes: last.minutes || 10, hands: 0 })
+    levels.at(-2).hands = 0
+    if (!levels.at(-2).minutes) levels.at(-2).minutes = 10
+    return paintLevels()
+  }
+  if (k === 'levelCopy') {
+    syncLevels()
+    const i = +x
+    levels.splice(i + 1, 0, { ...levels[i] })
+    return paintLevels()
+  }
+  if (k === 'levelDel') {
+    syncLevels()
+    if (levels.length > 1) levels.splice(+x, 1)
+    return paintLevels()
+  }
+  if (k === 'levelUp' || k === 'levelDown') {
+    syncLevels()
+    const i = +x,
+      j = k === 'levelUp' ? i - 1 : i + 1
+    if (j < 0 || j >= levels.length) return
+    ;[levels[i], levels[j]] = [levels[j], levels[i]]
+    return paintLevels()
+  }
+  if (k === 'levelPreset') {
+    const [sb, bb] = [$('#create [name=sb]')?.value || 5, $('#create [name=bb]')?.value || 10]
+    levels = PRESETS[x](+sb, +bb)
+    return paintLevels()
   }
   if (k === 'quick') return quickSeat()
   if (k === 'practice') {
@@ -1551,7 +1787,8 @@ async function click(action) {
       auto: true,
       rabbit: true,
     })
-    for (let i = 0; i < 3; i++) await api('bot', { code: room.code })
+    for (let i = 0; i < 3; i++)
+      await api('bot', { code: room.code, level: BOT_TIERS[i] })
     await api('deal', { code: room.code })
     return openRoom(room.code)
   }
@@ -1704,31 +1941,71 @@ async function click(action) {
     if (r.seats.some((s) => s.id === u.id)) return toast('You already have a seat.')
     return popup('Take a seat', joinForm(Number(x)))
   }
-  if (k === 'editSeat') {
-    const p = r.seats.find((xp) => xp.id === x)
+  if (k === 'bot') {
+    const free = r.seats.length < (r.cfg.field || r.cfg.size)
+    if (!free) return toast('The table is full.')
+    const pick = (level, label, detail) =>
+      `<button type="button" class="botPick" data-do="botPick:${level}"><strong>${label}</strong><small>${detail}</small></button>`
     return popup(
-      esc(p.name),
-      `<div class="buttons">${!p.bot ? (r.event ? btn('role:' + x, 'Host roles', '', 'outline') : btn('transfer:' + x, 'Make host', '', 'outline')) : ''}${btn('kick:' + x, 'Remove', '', 'danger')}</div>`,
+      'Add a practice bot',
+      `<p>Choose how the bot plays. Every tier sees only its own cards and the public table.</p>
+ <div class="botPicks">${pick('easy', 'Easy', 'Loose and passive. Calls too much, rarely bluffs.')}${pick('medium', 'Medium', 'Balanced ranges, position aware, some bluffs.')}${pick('hard', 'Hard', 'Tight-aggressive, pot-odds aware, plays draws and bluffs.')}</div>`,
+      'bot',
     )
   }
-  if (k === 'configure')
+  if (k === 'botPick') {
+    modal.close()
+    await send('bot', { level: x })
+    return toast(botLabel(x) + ' bot seated')
+  }
+  if (k === 'botLevel') {
+    const [id, level] = String(x).split('|')
+    const p = r.seats.find((s) => s.id === id)
+    if (!p || !BOT_TIERS.includes(level)) return toast('Difficulty unavailable.')
+    await send('botLevel', { id, level })
+    return editSeatPanel(id)
+  }
+  if (k === 'editSeat') return editSeatPanel(x)
+  if (k === 'configure') {
+    levels = r.cfg.schedule ? r.cfg.schedule.map((l) => ({ ...l })) : null
     return simple(
       'configure',
       'Table rules',
       num('sb', 'Small blind', r.cfg.sb, 1) +
         num('bb', 'Big blind', r.cfg.bb, 2) +
         num('clock', 'Turn seconds', r.cfg.clock) +
+        num('hold', 'Showdown hold seconds · 0 auto', r.cfg.hold || 0, 0, 120) +
         toggle('auto', 'Automatic next hand', r.cfg.auto) +
-        toggle('approval', 'Host approval', r.cfg.approval),
+        toggle('approval', 'Host approval', r.cfg.approval) +
+        toggle('reveal', 'Show all showdown hands', r.cfg.reveal) +
+        blindEditor(),
       'Save rules',
     )
+  }
   if (k === 'chat') {
+    chatOpen = !chatOpen
+    return table()
+  }
+  if (k === 'handlog') {
+    popup('Hand log', handLog(r.hand, r.hand?.recap), 'handlog')
+    return
+  }
+  if (k === 'blinds') {
+    const c = r.cfg,
+      b = r.blinds,
+      list = c.schedule || []
     popup(
-      'Table chat',
-      `<div id="feed" class="feed"></div><form id="chat">${input('msg', 'Message', '', 'required maxlength="250"')}${submit('Send', 'Send')}</form>`,
-      'chat',
+      'Blind schedule',
+      list.length
+        ? `<table class="blindTable"><tr><th>#</th><th>SB</th><th>BB</th><th>Ante</th><th>Ends</th></tr>${list
+            .map(
+              (l, i) =>
+                `<tr class="${b && i === b.level ? 'now' : ''}"><td>${i + 1}</td><td>${fmt(l.sb)}</td><td>${fmt(l.bb)}</td><td>${l.ante ? fmt(l.ante) : '–'}</td><td>${l.minutes ? l.minutes + ' min' : ''}${l.minutes && l.hands ? ' or ' : ''}${l.hands ? l.hands + ' hands' : ''}${!l.minutes && !l.hands ? 'Final' : ''}</td></tr>`,
+            )
+            .join('')}</table>${b ? '<p>Now · level ' + (b.level + 1) + ' with ' + fmt(b.sb) + '/' + fmt(b.bb) + ' blinds.</p>' : ''}`
+        : `<p>${c.tourney ? 'Blinds double every ' + c.level + ' minutes.' : 'Fixed blinds for this ring game.'}</p>`,
+      'blinds',
     )
-    chatFeed()
     return
   }
   if (k === 'log') return ledger()
@@ -1882,7 +2159,6 @@ document.addEventListener('submit', (e) => {
       return
     }
     if (k === 'configure') return send(k, config(form))
-    if (k === 'joinClub') a.key = a.key.trim().toUpperCase()
     await send(k, a)
     if (k === 'friend') toast('Request sent')
     if (k === 'report') toast('Report saved for the operator')
@@ -1890,6 +2166,7 @@ document.addEventListener('submit', (e) => {
 })
 document.addEventListener('input', (e) => {
   if (e.target.closest('#create')) preview()
+  if (e.target.closest('#levels')) syncLevels()
   if (e.target.id === 'slider') $('#raise input').value = e.target.value
   else if (e.target.closest('#raise')) $('#slider').value = e.target.value
 })

@@ -23,7 +23,7 @@ Signed-in players can open **Watch live** in the lobby and choose a public or pr
 
 From the flop through the river, your hand label shows the best hand you can make with the current board. Each board is evaluated separately. In Omaha this uses exactly two pocket cards and three community cards. The label makes no prediction about opponents.
 
-Percentages appear only during a face-up all-in with betting closed and cards still to come. They estimate the share of the main pot, including ties, split boards and qualifying low hands. Side pots and odd chips are excluded. Before the flop, ≈ marks 4,000 simulated boards. From the flop on, the browser counts every possible remaining runout using only exposed cards. The server deals each remaining street three seconds apart. The results stay visible for at least 15 seconds before another deal. Tap a winning amount for details, including returned bets.
+Percentages appear only during a face-up all-in with betting closed and cards still to come. They estimate the share of the main pot, including ties, split boards and qualifying low hands. Side pots and odd chips are excluded. Before the flop, ≈ marks 4,000 simulated boards. From the flop on, the browser counts every possible remaining runout using only exposed cards. The server deals each remaining street five seconds apart. A showdown stays visible for 20 seconds and a hand won by folds for 15, so every revealed hand and payout can be read before the next deal. A host can lengthen the hold up to two minutes. Tap a winning amount for details, including returned bets.
 
 ## What other players see
 
@@ -33,13 +33,13 @@ At an all-in showdown every live hand is tabled. In other contested showdowns, t
 
 ## Table chips
 
-Each ring table allows one initial buy-in per account within the table's starting limits. Nobody can edit a stack or refill it. Leave a seat and the server sets aside your remaining chips for that table, even if they fall outside the initial limits. Returning restores exactly that amount. If you run out, start or join another game. At older tables, a previous exit without a recorded balance also requires a new game. Add practice bots before the first deal.
+Each ring table allows one initial buy-in per account within the table's starting limits. Nobody can edit a stack or refill it. Leave a seat and the server sets aside your remaining chips for that table, even if they fall outside the initial limits. Returning restores exactly that amount. If you run out, start or join another game. At older tables, a previous exit without a recorded balance also requires a new game. Add practice bots before the first deal. Each bot has a difficulty of Easy, Medium or Hard. Easy plays loose and passive, Medium uses balanced ranges with some position and bluffing, and Hard plays tight-aggressive with pot-odds and draw awareness. The host picks the tier when adding a bot and can change it until the first deal; a bot without a stored tier plays Medium. Every tier sees only its own hole cards and the public table, never another hand or the undealt deck.
 
 ## Tournaments
 
 Choose **Tournaments → New tournament**. Select the maximum number of players and seats per table. Multi-table events support up to 100 players and 3–10 seats per table. A two-seat heads-up freezeout is also available through Create Table with a two-player field. Invite players and resolve requests, then choose **Start tournament**.
 
-The blind countdown shows the next level and freezes during breaks. New blinds apply at the next deal. Seats are shuffled at the first deal. All tables play one hand each per round. At the end of each round, the server combines tables whenever the remaining players fit and balances table sizes to within one player. Chips and time banks travel with the player. Use the trophy to see standings, moves and results. Entries lock at the start. A disconnected player's clock continues and the server checks or folds on timeout. A player can rejoin through the same invitation or My Tables.
+The blind countdown shows the next level and freezes during breaks. New blinds apply at the next deal. The tournament form and every Create Table form include the blind schedule editor directly, with no hidden toggle: per-level small blind, big blind, optional ante and a level length in minutes, hands or both, plus add, duplicate, delete, reorder and presets. A schedule built here replaces the old doubling timer. Each level ends on whichever bound is reached first and the last level repeats until one player holds every chip. Seats are shuffled at the first deal. All tables play one hand each per round. At the end of each round, the server combines tables whenever the remaining players fit and balances table sizes to within one player. Chips and time banks travel with the player. Use the trophy to see standings, moves and results. Entries lock at the start. A disconnected player's clock continues and the server checks or folds on timeout. A player can rejoin through the same invitation or My Tables.
 
 ### Tournament hosts
 
@@ -67,9 +67,10 @@ For a second human player, use a different browser or a private window on the sa
 
 - Start with six seats, 5/10 blinds and 1,000 chips. Choose a private table to share by invitation, or list it in the local public lobby. A table password and host approval are optional.
 - Choose No-Limit Texas Hold’em, Pot-Limit Omaha or Omaha Hi-Lo. Omaha requires exactly two hole cards and three board cards. The low hand in Hi-Lo needs five distinct ranks of eight or lower, with aces low.
-- Set the action timer and time bank. Optional settings include antes, straddles, bomb pots, double boards and running it twice. For a single-table freezeout, set the blind level duration.
+- Set the action timer and time bank. Optional settings include antes, straddles, bomb pots, double boards and running it twice. Build the blind schedule with **Add level**, **Duplicate** or a preset, and remove or reorder any level. Leave both minutes and hands at zero only on the last level. The table shows the current level, the next level and the time or hands left, and the timer icon opens the whole schedule.
+- A showdown holds the table longer than a hand won by folds so every revealed hand, its rank and its best five stay readable. The player's own cards remain visible during the result, and the winning five on the board is highlighted. Optional settings lengthen the hold or table every showdown hand. The history button keeps a hand log that survives the next deal, with payouts, revealed hands and the action sequence.
 - In a ring game, use the host controls between hands to manage players, transfer hosting or close the table. Review the ledger and export it as CSV. Hand history lets you step through past hands.
-- Chat is available at the table. Voice and camera are optional and require browser permission. Direct peer connections can fail across different networks. There is no relay service.
+- Chat docks beside the table on wide screens and below it on phones, so cards, the pot and the action stay visible while typing. Voice and camera are optional and require browser permission. Direct peer connections can fail across different networks. There is no relay service.
 
 ## Local data and testing
 

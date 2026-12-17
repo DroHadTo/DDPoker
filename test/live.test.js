@@ -257,3 +257,28 @@ test('A short all-in does not expose the side-pot players while they can still b
   assert.ok(view(h, null).players.every((p) => p.cards.every(Boolean)))
   assert.equal(view(h, 'p1').made, undefined)
 })
+
+test('No read path leaks the deck, deal hash or another player’s hole cards', (t) => {
+  const { host, friend, viewer, code, deal, read, watch } = game(t)
+  const key = deal().broadcast
+  const payloads = {
+    hostRoom: read(),
+    friendRoom: friend.send('room', { code }),
+    spectator: watch(key),
+    home: host.send('home'),
+    leaderboard: host.send('leaderboard'),
+  }
+  for (const [label, data] of Object.entries(payloads)) {
+    const text = JSON.stringify(data)
+    for (const secret of ['"deck"', 'dealHash', 'botAt', 'deckOrder'])
+      assert.ok(!text.includes(secret), label + ' exposed ' + secret)
+  }
+  // Only the viewer's own hole cards are ever present while a hand is live.
+  const friendSees = payloads.friendRoom.hand.players.filter((p) => p.cards.every(Boolean))
+  assert.deepEqual(friendSees.map((p) => p.name), ['RiverJack'])
+  assert.equal(
+    payloads.spectator.hand.players.filter((p) => p.cards.some(Boolean)).length,
+    0,
+  )
+  assert.equal(payloads.spectator.hand.recap, undefined)
+})

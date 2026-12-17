@@ -3127,7 +3127,11 @@ dialog[data-key='manage'] {
     padding: 4px;
     min-height: 50px;
   }
-  .game:has(.payouts) .tray .pocket {
+  /* Keep the player's cards visible during the result window at a readable size. */
+  .game:has(.payouts) .tray .pocket .card {
+    width: clamp(42px, 12.5vw, 62px) !important;
+  }
+  .game:has(.payouts) .tray .pocket .madeHand {
     display: none;
   }
   .game .tray .actions {
@@ -3241,7 +3245,10 @@ dialog[data-key='manage'] {
     min-height: 44px;
     padding: 2px;
   }
-  .game:has(.payouts) .tray .pocket {
+  .game:has(.payouts) .tray .pocket .card {
+    width: clamp(34px, 9.6dvh, 46px) !important;
+  }
+  .game:has(.payouts) .tray .pocket .madeHand {
     display: none;
   }
   .game:has(.payouts) .payouts {
@@ -3398,5 +3405,656 @@ dialog[data-key='manage'] {
   }
   .game .arena .board .potTotal .chip {
     width: 15px;
+  }
+}
+
+/* Custom blind schedule editor */
+.blinds {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 12px;
+}
+.blinds legend {
+  color: var(--gold);
+  padding: 0 6px;
+}
+.blindTop {
+  margin-bottom: 8px;
+}
+#levels {
+  display: grid;
+  gap: 6px;
+}
+.levelRow {
+  display: grid;
+  grid-template-columns: 26px repeat(5, minmax(0, 1fr)) auto;
+  align-items: end;
+  gap: 6px;
+  padding: 6px;
+  border: 1px solid #4d3f2c;
+  border-radius: 8px;
+  background: #0b0c0f;
+}
+.levelRow label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--dim);
+  letter-spacing: 0.02em;
+}
+.levelRow label > input {
+  margin-top: 3px;
+  min-height: 38px;
+  padding: 4px 6px;
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+}
+.levelNo {
+  align-self: center;
+  color: var(--gold);
+  font-size: 15px;
+  text-align: center;
+}
+.levelTools {
+  display: flex;
+  gap: 1px;
+  align-items: center;
+}
+.levelTools button {
+  min-width: 28px;
+  min-height: 34px;
+  padding: 3px;
+}
+.levelActions {
+  margin-top: 10px;
+  justify-content: flex-start;
+  flex-wrap: wrap;
+}
+.levelActions button {
+  min-height: 38px;
+  font-size: 14px;
+  padding: 6px 11px;
+}
+.blindNote {
+  margin-top: 8px;
+}
+@media (max-width: 720px) {
+  .levelRow {
+    grid-template-columns: 20px repeat(5, minmax(0, 1fr));
+    row-gap: 4px;
+    padding: 7px 6px;
+  }
+  .levelRow label {
+    font-size: 10.5px;
+  }
+  .levelRow label > input {
+    min-height: 40px;
+    font-size: 16px;
+    padding: 3px 2px;
+    text-align: center;
+  }
+  .levelTools {
+    grid-column: 1 / -1;
+    justify-content: flex-end;
+  }
+  .levelTools button {
+    min-width: 40px;
+    min-height: 40px;
+  }
+}
+
+/* Blind and level indicator */
+.blindsNow {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-left: 10px;
+  flex: none;
+}
+.levelTag,
+.blindTag,
+.anteTag {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 7px;
+  padding: 3px 8px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.levelTag {
+  background: #0c3529;
+  border: 1px solid #398870;
+  color: #a8ffe5;
+  font-size: 13px;
+}
+.blindTag {
+  background: #241c12;
+  border: 1px solid #8a6a37;
+  color: var(--gold);
+  font-size: 15px;
+}
+.anteTag {
+  background: #1b1410;
+  border: 1px solid #6d4f2b;
+  color: #e8cfa6;
+  font-size: 12px;
+}
+.showdownLine {
+  display: block;
+  color: var(--gold);
+  font-weight: 700;
+  font-size: 0.86em;
+  line-height: 1.25;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+  padding: 2px 4px;
+  background: #0b0b0ecc;
+  border-radius: 6px;
+}
+.rankTag {
+  background: #053a32;
+  color: #a8ffe5;
+  border: 1px solid #61ebba85;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+  padding: 1px 5px;
+  z-index: 3;
+}
+.handRank {
+  color: #a8ffe5;
+  font-size: 12px;
+  margin-top: 2px;
+}
+.card.best {
+  outline: 2px solid var(--gold);
+  outline-offset: -1px;
+  box-shadow: 0 0 10px #f3ce8199;
+}
+.awardRow b {
+  color: var(--gold);
+  font-size: 1.1em;
+  white-space: nowrap;
+}
+.handRecap {
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 10px;
+  margin-bottom: 10px;
+}
+.handRecap h3 {
+  margin: 4px 0 6px;
+  font-size: 1rem;
+  color: var(--gold);
+}
+.handRecap .line {
+  font-variant-numeric: tabular-nums;
+}
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* Chat docks beside or below the table and never covers it. */
+.tableWrap {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+}
+.tableWrap .stage {
+  flex: 1;
+  min-width: 0;
+}
+.chatDock {
+  display: flex;
+  flex-direction: column;
+  width: clamp(230px, 25vw, 330px);
+  flex: none;
+  background: #0c0d10;
+  border-left: 1px solid var(--line);
+  min-height: 0;
+}
+.chatTop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--line);
+}
+.chatTop strong {
+  color: var(--gold);
+  font-size: 14px;
+}
+.chatDock .feed {
+  flex: 1;
+  max-height: none;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 8px 10px;
+  font-size: 14px;
+}
+.chatDock .feed p {
+  margin: 0 0 7px;
+  color: var(--cream);
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.chatDock .feed p b {
+  display: block;
+  font-size: 12px;
+  color: var(--gold);
+  font-weight: 650;
+}
+.chatDock .feed p.mine b {
+  color: var(--mint);
+}
+.chatDock form {
+  display: flex;
+  gap: 5px;
+  padding: 7px;
+  border-top: 1px solid var(--line);
+  margin: 0;
+}
+.chatDock form input {
+  flex: 1;
+  min-width: 0;
+  min-height: 42px;
+  font-size: 16px;
+  background: #08090b;
+  border: 1px solid #7b6038;
+  border-radius: 8px;
+  padding: 6px 9px;
+}
+.chatDock form button {
+  min-width: 46px;
+  min-height: 42px;
+  padding: 6px;
+}
+.tools .on {
+  color: var(--mint);
+}
+@media (max-width: 900px) {
+  .chatDock {
+    width: 250px;
+  }
+}
+@media (max-width: 720px) {
+  .tableWrap {
+    flex-direction: column;
+    min-height: 42dvh;
+  }
+  .chatDock {
+    width: 100%;
+    height: clamp(104px, 20dvh, 168px);
+    min-height: 104px;
+    max-height: 168px;
+    border-left: 0;
+    border-top: 1px solid var(--line);
+    order: 2;
+  }
+  .chatDock .feed {
+    font-size: 13.5px;
+    padding: 6px 9px;
+  }
+  .chatDock .feed p {
+    margin-bottom: 5px;
+  }
+  .chatDock form {
+    padding: 5px;
+  }
+  .chatDock form input {
+    min-height: 40px;
+  }
+  .tableWrap .stage {
+    flex: 1;
+    min-height: 0;
+  }
+  /* While chatting, keep the table large: shrink the tray and payout bar, not the felt. */
+  .game.chatting .tray {
+    min-height: 0;
+    padding: 4px;
+    gap: 3px;
+  }
+  .game.chatting .payouts {
+    padding: 1px 8px;
+  }
+  .game.chatting .payouts .award {
+    min-height: 34px;
+    font-size: 15px;
+  }
+  .game.chatting .payouts .award small {
+    font-size: 12px;
+  }
+  .game.chatting .tray .pocket .card {
+    width: clamp(38px, 11vw, 52px) !important;
+  }
+  .game.chatting .tray .pocket:has(.card:nth-child(4)) .card {
+    width: clamp(35px, 10vw, 48px) !important;
+  }
+  .game.chatting .tray .buttons button {
+    min-height: 38px;
+    font-size: 13px;
+    padding: 4px 8px;
+  }
+  .game.chatting .madeHand {
+    font-size: 11px;
+  }
+}
+/* Landscape phones keep chat as a side column so the felt keeps full height. */
+@media (orientation: landscape) and (max-height: 500px) {
+  .tableWrap {
+    flex-direction: row;
+  }
+  .chatDock {
+    width: clamp(190px, 27vw, 260px);
+    height: auto;
+    max-height: none;
+    min-height: 0;
+    border-top: 0;
+    border-left: 1px solid var(--line);
+    order: 2;
+  }
+  .game.chatting .tray {
+    min-height: 0;
+    padding: 2px 6px;
+  }
+  .game.chatting .payouts {
+    min-height: 30px;
+    max-height: 38px;
+    padding: 0 8px;
+  }
+}
+
+/* Mobile: larger, crisper cards and key table figures, no overlap or overflow. */
+@media (max-width: 720px) and (orientation: portrait) {
+  .game .arena .board .card,
+  .game .arena .board:has(.cards + .cards) .card {
+    width: min(11.4vw, 60px);
+  }
+  .game .arena .board .cards {
+    gap: 2px;
+  }
+  .game .arena .board .potTotal {
+    font-size: clamp(17px, 5vw, 26px);
+    letter-spacing: -0.01em;
+  }
+  .game .arena .board .potTotal .chip {
+    width: 1.25em;
+  }
+  .game .arena .board small {
+    font-size: clamp(12px, 3.4vw, 15px);
+    letter-spacing: 0.02em;
+  }
+  .game .arena .seat .player {
+    font-size: clamp(13px, 3.6vw, 16px);
+    padding: 3px 2px;
+    gap: 0;
+  }
+  .game .arena .seat .balance {
+    font-size: clamp(14px, 3.9vw, 17px);
+    font-weight: 700;
+  }
+  .game .arena .seat .betTag,
+  .game .arena .seat .chance {
+    font-size: clamp(11px, 3.1vw, 14px);
+    padding: 2px 5px;
+  }
+  .game .arena .seat .rankTag {
+    font-size: clamp(10px, 2.8vw, 12px);
+    padding: 1px 4px;
+  }
+  .game .arena .seat em {
+    font-size: clamp(10px, 2.9vw, 12px);
+    padding: 2px 5px;
+  }
+  .game .arena .seat:not(.up) > .cards .card {
+    width: min(6.2vw, 27px);
+  }
+  .game .arena .seat.up .player .face {
+    height: clamp(38px, 11vw, 52px);
+  }
+  .game .arena .seat.up .player .face::before {
+    font-size: clamp(18px, 5.2vw, 25px);
+  }
+  .game .arena .seat.up .player .face::after {
+    font-size: clamp(20px, 5.8vw, 28px);
+  }
+  .game .tray .pocket .card {
+    width: min(21vw, 10dvh, 96px) !important;
+  }
+  .game .tray .pocket:has(.card:nth-child(4)) .card {
+    width: min(20vw, 9.4dvh, 88px) !important;
+  }
+  .game .tray .buttons button,
+  .game .tray .actions button {
+    font-size: clamp(15px, 4.2vw, 18px);
+    min-height: 46px;
+    padding-inline: 12px;
+  }
+  .roomhead h2 {
+    font-size: 17px;
+  }
+  .blindsNow {
+    margin-left: 0;
+    gap: 4px;
+  }
+  .levelTag {
+    font-size: 12px;
+    padding: 2px 6px;
+  }
+  .blindTag {
+    font-size: 14px;
+    padding: 2px 7px;
+  }
+  .anteTag {
+    font-size: 11px;
+    padding: 2px 5px;
+  }
+  #blindClock {
+    font-size: 11.5px;
+  }
+}
+@media (max-width: 400px) {
+  .game .roomhead {
+    gap: 4px;
+    padding: 4px 5px;
+  }
+  .game .roomhead h2 {
+    font-size: 15px;
+  }
+  .blindsNow .anteTag {
+    display: none;
+  }
+}
+
+/* The seat rank label must not truncate on phones. */
+@media (max-width: 720px) {
+  .game .arena .seat .rankTag {
+    max-width: min(34vw, 150px);
+    white-space: normal;
+    text-align: center;
+    line-height: 1.12;
+    overflow: visible;
+    text-overflow: clip;
+  }
+}
+
+/* Level indicator on narrow phones: stack the next level under the current one. */
+@media (max-width: 720px) {
+  .game .roomhead > div:nth-child(2) {
+    min-width: 0;
+  }
+  .game .roomhead #blindClock {
+    display: block;
+    font-size: 11px;
+    line-height: 1.25;
+    margin: 1px 0 0;
+    white-space: normal;
+    color: var(--mint);
+  }
+  .game .roomhead:has(#blindClock) {
+    align-items: center;
+    row-gap: 2px;
+    flex-wrap: wrap;
+  }
+  .game .roomhead:has(#blindClock) .tools {
+    margin-left: auto;
+  }
+}
+
+/* Blind schedule table in the dialog */
+.blindTable {
+  font-variant-numeric: tabular-nums;
+}
+.blindTable th {
+  color: var(--gold);
+  font-weight: 650;
+}
+.blindTable tr.now td {
+  background: #0c3529;
+  color: #a8ffe5;
+  font-weight: 700;
+}
+.blindTable td,
+.blindTable th {
+  padding: 7px 4px;
+}
+
+/* Bot difficulty: a compact seat tag plus a clear picker when adding bots. */
+.game .arena .seat .botTag,
+.friend .botTag {
+  padding: 1px 6px;
+  border-radius: 9px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  line-height: 1.35;
+  white-space: nowrap;
+  border: 1px solid #6d5a3a;
+  background: #14100c;
+  color: var(--cream);
+}
+.game .arena .seat small.botTag {
+  position: absolute;
+  left: 0;
+  right: auto;
+  top: auto;
+  bottom: 100%;
+  transform: none;
+  margin: 0 0 1px;
+  z-index: 6;
+  pointer-events: none;
+  background: #14100c;
+}
+.friend .botTag {
+  margin-left: 8px;
+  flex: none;
+}
+.game .arena .seat .botTag.easy,
+.friend .botTag.easy {
+  border-color: #4f7d63;
+  color: #a8e6c4;
+}
+.game .arena .seat .botTag.medium,
+.friend .botTag.medium {
+  border-color: #8a6a37;
+  color: var(--gold);
+}
+.game .arena .seat .botTag.hard,
+.friend .botTag.hard {
+  border-color: #9a5a52;
+  color: #ffb8a8;
+}
+.botPicks {
+  display: grid;
+  gap: 9px;
+  margin: 14px 0;
+}
+.botPicks.tight {
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  margin: 4px 0 10px;
+}
+.botPicks.tight button {
+  min-height: 44px;
+  font-size: 15px;
+  padding: 6px 4px;
+}
+.botPick {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  text-align: left;
+  border: 1px solid #8a6a37;
+  background: #0b0c0f;
+  padding: 11px 13px;
+  min-height: 62px;
+  border-radius: 9px;
+}
+.botPick strong {
+  color: var(--gold);
+  font-size: 17px;
+}
+.botPick small {
+  color: var(--dim);
+  font-size: 13.5px;
+  line-height: 1.3;
+  white-space: normal;
+}
+.botPick:hover {
+  border-color: var(--mint);
+}
+@media (max-width: 720px) {
+  .game .arena .seat .botTag {
+    font-size: 9px;
+    padding: 0 4px;
+    margin-bottom: 0;
+    letter-spacing: 0;
+  }
+  .botPick {
+    padding: 10px 12px;
+    min-height: 58px;
+  }
+  .botPick strong {
+    font-size: 16px;
+  }
+}
+
+/* The blind schedule is a first-class setup section, not a hidden extra. */
+.blinds {
+  margin-block: 2px;
+}
+.blinds legend {
+  font-size: 1.02em;
+}
+.blinds .blindNote {
+  margin-top: 8px;
+  color: #c2b9a8;
+}
+@media (max-width: 720px) {
+  .blinds {
+    padding: 10px;
+  }
+  .blinds legend {
+    font-size: 1em;
+  }
+  .levelActions {
+    gap: 6px;
+  }
+  .levelActions button {
+    flex: 1 1 auto;
+    min-height: 42px;
+    font-size: 14px;
+    padding: 6px 8px;
   }
 }
