@@ -33,7 +33,7 @@ At an all-in showdown every live hand is tabled. In other contested showdowns, t
 
 ## Table chips
 
-Each ring table allows one initial buy-in per account within the table's starting limits. Nobody can edit a stack or refill it. Leave a seat and the server sets aside your remaining chips for that table, even if they fall outside the initial limits. Returning restores exactly that amount. If you run out, start or join another game. At older tables, a previous exit without a recorded balance also requires a new game. Add practice bots before the first deal.
+Each ring table allows one initial buy-in per account within the table's starting limits. Nobody can edit a stack or refill it. Leave a seat and the server sets aside your remaining chips for that table, even if they fall outside the initial limits. Returning restores exactly that amount. If you run out, start or join another game. At older tables, a previous exit without a recorded balance also requires a new game. Add practice bots before the first deal. Each bot has a difficulty of Easy, Medium or Hard. Easy plays loose and passive, Medium uses balanced ranges with some position and bluffing, and Hard plays tight-aggressive with pot-odds and draw awareness. The host picks the tier when adding a bot and can change it until the first deal; a bot without a stored tier plays Medium. Every tier sees only its own hole cards and the public table, never another hand or the undealt deck.
 
 ## Tournaments
 
